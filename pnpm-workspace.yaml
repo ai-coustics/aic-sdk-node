@@ -6,6 +6,4 @@ overrides:
   # SAFETY: `node-pre-gyp` only loads tar lazily, inside its `install`, `package` and
   # `testpackage` commands. `@vercel/nft` uses `node-pre-gyp` just to locate binaries while
   # tracing files, so it never runs those commands and tar is never loaded.
-  # TODO: Drop this once `@mapbox/node-pre-gyp` releases tar 8 support
-  # (mapbox/node-pre-gyp#1031, #1032).
   '@mapbox/node-pre-gyp>tar': '-'
