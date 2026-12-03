@@ -1,0 +1,9 @@
+overrides:
+  # NOTE: `ava` pulls in `tar@^7` through `@vercel/nft` → `@mapbox/node-pre-gyp`, which is
+  # affected by GHSA-25mm-r35j-6hgm, GHSA-98v3-7xjr-fg83 and GHSA-6wwr-g865-f46r. We drop it
+  # entirely rather than upgrading it.
+  #
+  # SAFETY: `node-pre-gyp` only loads tar lazily, inside its `install`, `package` and
+  # `testpackage` commands. `@vercel/nft` uses `node-pre-gyp` just to locate binaries while
+  # tracing files, so it never runs those commands and tar is never loaded.
+  '@mapbox/node-pre-gyp>tar': '-'
