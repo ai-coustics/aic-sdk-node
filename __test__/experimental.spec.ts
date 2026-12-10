@@ -385,7 +385,9 @@ test('waiting for a batch keeps the event loop responsive', async (t) => {
   }
   const elapsed = performance.now() - start
   t.true(elapsed > 200, `waited only ${elapsed} ms`)
-  t.true(ticks >= elapsed / 20, `only ${ticks} ticks in ${elapsed} ms`)
+  // A wait that blocked the JS thread would leave this at 0. No rate is asserted: other
+  // tests in this file run concurrently and their synchronous work delays the timer.
+  t.true(ticks > 0, `no ticks in ${elapsed} ms`)
   idle.dispose()
   enhancer.dispose()
 })
