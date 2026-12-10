@@ -6,7 +6,7 @@
 
 const os = require('node:os')
 
-const { Model, ProcessorAsync, ProcessorParameter, getCompatibleModelVersion, getVersion } = require('..')
+const { Model, EnhancerAsync, EnhancerParameter, getCompatibleModelVersion, getVersion } = require('..')
 
 const MODEL_ID = 'quail-vf-2.3-s-16khz'
 const MODEL_DIR = './models'
@@ -32,16 +32,16 @@ async function main() {
   const blockSize = model.getOptimalBlockSize(sampleRate)
   console.log(`Audio format: ${blockSize} samples @ ${sampleRate} Hz`)
 
-  // Create and initialize the processor. Calling `initialize` on a constructed
+  // Create and initialize the enhancer. Calling `initialize` on a constructed
   // instance is equivalent.
-  const processor = await new ProcessorAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+  const enhancer = await new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)
 
-  const context = await processor.getContext()
+  const context = await enhancer.getContext()
   console.log('Audio delay:', context.getAudioDelay(), 'samples')
 
   // Context methods are synchronous and can be used during processing.
-  context.setParameter(ProcessorParameter.EnhancementLevel, 0.7)
-  console.log('Enhancement level:', context.getParameter(ProcessorParameter.EnhancementLevel))
+  context.setParameter(EnhancerParameter.EnhancementLevel, 0.7)
+  console.log('Enhancement level:', context.getParameter(EnhancerParameter.EnhancementLevel))
 
   // Count event-loop timer callbacks during processing.
   let ticks = 0
@@ -55,7 +55,7 @@ async function main() {
 
   const started = performance.now()
   for (let block = 0; block < BLOCKS; block += 1) {
-    audio = await processor.process(audio)
+    audio = await enhancer.process(audio)
   }
   const elapsed = performance.now() - started
 
@@ -69,17 +69,17 @@ async function main() {
   // Report how many timer callbacks ran during processing.
   console.log(`Timer fired ${ticks} times while processing, so the event loop stayed responsive`)
 
-  // Process independent streams concurrently, with one processor per stream.
+  // Process independent streams concurrently, with one enhancer per stream.
   // Await calls within each stream to preserve block order.
   console.log(`\nEnhancing ${STREAMS} streams concurrently`)
 
-  const processors = await Promise.all(
-    Array.from({ length: STREAMS }, () => new ProcessorAsync(model, licenseKey).withConfig(sampleRate, blockSize)),
+  const enhancers = await Promise.all(
+    Array.from({ length: STREAMS }, () => new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)),
   )
 
   const concurrentStart = performance.now()
   await Promise.all(
-    processors.map(async (instance) => {
+    enhancers.map(async (instance) => {
       // Sequential within a stream, concurrent across them.
       let block = new Float32Array(blockSize)
       for (let i = 0; i < BLOCKS; i += 1) {
@@ -94,7 +94,7 @@ async function main() {
   console.log(`Aggregate: ${((STREAMS * audioMs) / concurrentElapsed).toFixed(1)}x real time`)
   console.log(`libuv pool: ${process.env.UV_THREADPOOL_SIZE ?? '4 (default)'}, ${os.cpus().length} logical CPUs`)
 
-  await Promise.all([processor.terminateSession(), ...processors.map((instance) => instance.terminateSession())])
+  await Promise.all([enhancer.terminateSession(), ...enhancers.map((instance) => instance.terminateSession())])
   console.log('\nAsync enhancement example completed successfully')
 }
 

@@ -2,7 +2,7 @@ import os from 'node:os'
 
 import { Bench } from 'tinybench'
 
-import { Analyzer, Model, Processor, ProcessorAsync } from '../index.js'
+import { Analyzer, Model, Enhancer, EnhancerAsync } from '../index.js'
 
 const licenseKey = process.env.AIC_SDK_LICENSE
 if (!licenseKey) {
@@ -21,26 +21,26 @@ const model = Model.fromFile(modelPath)
 const sampleRate = model.getOptimalSampleRate()
 const blockSize = model.getOptimalBlockSize(sampleRate)
 
-const processor = new Processor(model, licenseKey)
-processor.initialize(sampleRate, blockSize)
+const enhancer = new Enhancer(model, licenseKey)
+enhancer.initialize(sampleRate, blockSize)
 
-// Number of concurrent streams. Each needs an independent processor to preserve block order.
+// Number of concurrent streams. Each needs an independent enhancer to preserve block order.
 const concurrency = Number(process.env.AIC_BENCH_CONCURRENCY ?? 4)
 
-const asyncProcessor = await new ProcessorAsync(model, licenseKey).withConfig(sampleRate, blockSize)
-const asyncProcessors = await Promise.all(
-  Array.from({ length: concurrency }, () => new ProcessorAsync(model, licenseKey).withConfig(sampleRate, blockSize)),
+const asyncEnhancer = await new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+const asyncEnhancers = await Promise.all(
+  Array.from({ length: concurrency }, () => new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)),
 )
 
 // Reuse a reference signal to exclude input allocation from the measurement.
 const audio = Float32Array.from({ length: blockSize }, (_, i) => Math.sin(i / 10) * 0.5)
 
-// Refill the synchronous processor's scratch buffer before each iteration.
+// Refill the synchronous enhancer's scratch buffer before each iteration.
 // This prevents enhanced output from becoming the next iteration's input.
 const syncAudio = new Float32Array(blockSize)
 
 // Keep a separate result buffer for each async stream.
-const asyncAudio = asyncProcessors.map(() => audio.slice())
+const asyncAudio = asyncEnhancers.map(() => audio.slice())
 
 const syncTask = `sync: 1 block`
 const asyncTask = `async: 1 block`
@@ -58,7 +58,7 @@ const bench = new Bench()
 bench.add(
   syncTask,
   () => {
-    processor.process(syncAudio)
+    enhancer.process(syncAudio)
   },
   // Hooks run outside the measurement, so the refill does not count towards the timing.
   { beforeEach: () => syncAudio.set(audio) },
@@ -66,13 +66,13 @@ bench.add(
 
 // Measure async scheduling, promise and input-copy overhead relative to synchronous processing.
 bench.add(asyncTask, async () => {
-  await asyncProcessor.process(audio)
+  await asyncEnhancer.process(audio)
 })
 
-// The throughput case: one processor per stream, all in flight at once. Bounded by the
+// The throughput case: one enhancer per stream, all in flight at once. Bounded by the
 // libuv pool, which is 4 threads unless UV_THREADPOOL_SIZE says otherwise.
 bench.add(concurrentTask, async () => {
-  await Promise.all(asyncProcessors.map((instance, stream) => instance.process(asyncAudio[stream])))
+  await Promise.all(asyncEnhancers.map((instance, stream) => instance.process(asyncAudio[stream])))
 })
 
 // Benchmark analysis separately when an analysis model is supplied.

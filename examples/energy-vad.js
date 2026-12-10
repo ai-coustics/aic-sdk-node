@@ -1,9 +1,9 @@
-// Energy-based voice activity detection with an enhancement processor.
+// Energy-based voice activity detection with an enhancer.
 //
-// The detector uses the processor's enhanced signal before output mixing, so it needs no
-// separate VAD model. Predictions update as the processor processes audio.
+// The detector uses the enhancer's enhanced signal before output mixing, so it needs no
+// separate VAD model. Predictions update as the enhancer processes audio.
 
-const { Model, Processor, VadParameter, getVersion } = require('..')
+const { Model, Enhancer, VadParameter, getVersion } = require('..')
 
 const MODEL_ID = 'quail-vf-2.3-s-16khz'
 const MODEL_DIR = './models'
@@ -27,11 +27,11 @@ async function main() {
   const blockSize = model.getOptimalBlockSize(sampleRate)
   console.log(`Audio format: ${blockSize} samples @ ${sampleRate} Hz`)
 
-  const processor = new Processor(model, licenseKey)
-  processor.initialize(sampleRate, blockSize)
+  const enhancer = new Enhancer(model, licenseKey)
+  enhancer.initialize(sampleRate, blockSize)
 
-  // Creating a context keeps inference active, even when the processor is bypassed.
-  const context = processor.getEnergyVadContext()
+  // Creating a context keeps inference active, even when the enhancer is bypassed.
+  const context = enhancer.getEnergyVadContext()
 
   // Higher sensitivity detects quieter speech; the energy VAD range is 1.0 to 15.0.
   context.setParameter(VadParameter.Sensitivity, 6.0)
@@ -40,23 +40,23 @@ async function main() {
   console.log('Sensitivity:', context.getParameter(VadParameter.Sensitivity))
   console.log('Speech hold duration:', context.getParameter(VadParameter.SpeechHoldDuration), 's')
 
-  // The decision lags its input by this many samples. It matches the processor's audio delay.
+  // The decision lags its input by this many samples. It matches the enhancer's audio delay.
   console.log('Prediction delay:', context.getPredictionDelay(), 'samples')
-  console.log('Audio delay:', processor.getContext().getAudioDelay(), 'samples')
+  console.log('Audio delay:', enhancer.getContext().getAudioDelay(), 'samples')
 
   // Process silence as sample input. Replace this with audio from your source.
   const audio = new Float32Array(blockSize)
   for (let block = 0; block < 10; block += 1) {
-    processor.process(audio)
+    enhancer.process(audio)
   }
 
   console.log('\nSpeech detected:', context.isSpeechDetected())
 
-  // Clear the prediction on a discontinuity or seek. Resetting the processor through its
+  // Clear the prediction on a discontinuity or seek. Resetting the enhancer through its
   // context also resets the energy VAD.
   context.reset()
 
-  processor.terminateSession()
+  enhancer.terminateSession()
   console.log('\nEnergy VAD example completed successfully')
 }
 

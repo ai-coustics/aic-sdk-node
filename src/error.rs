@@ -1,13 +1,11 @@
-use aic_sdk::AicError;
-
 /// Local wrapper for converting an SDK error into a JavaScript exception.
 ///
-/// Rust's orphan rules require a local type because both `AicError` and `napi::Error`
+/// Rust's orphan rules require a local type because both `aic_sdk::Error` and `napi::Error`
 /// are defined in dependencies.
-pub struct JsAicError(pub AicError);
+pub struct JsAicError(pub aic_sdk::Error);
 
-impl From<AicError> for JsAicError {
-  fn from(error: AicError) -> Self {
+impl From<aic_sdk::Error> for JsAicError {
+  fn from(error: aic_sdk::Error) -> Self {
     Self(error)
   }
 }
@@ -23,7 +21,7 @@ impl From<JsAicError> for napi::Error {
 pub type Result<T> = napi::Result<T>;
 
 /// Converts an SDK result into a JS-throwing result.
-pub fn map_err<T>(result: std::result::Result<T, AicError>) -> Result<T> {
+pub fn map_err<T>(result: std::result::Result<T, aic_sdk::Error>) -> Result<T> {
   result.map_err(|error| JsAicError(error).into())
 }
 

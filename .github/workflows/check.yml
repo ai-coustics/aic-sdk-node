@@ -239,7 +239,7 @@ jobs:
         run: ls -R .
         shell: bash
       # `pretest` downloads the model fixtures, and the SDK needs a license key to
-      # construct a processor, VAD or analyzer.
+      # construct an enhancer, VAD or analyzer.
       - name: Test bindings
         run: pnpm test
         env:

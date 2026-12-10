@@ -8,9 +8,10 @@ Runnable scripts for each part of the SDK.
 | `enhancement-async.js` | Async speech enhancement and concurrent streams          |
 | `vad.js`               | Voice activity detection and its parameters              |
 | `vad-async.js`         | Async detection, and detection combined with enhancement |
-| `energy-vad.js`        | Energy-based detection from an enhancement processor     |
+| `energy-vad.js`        | Energy-based detection from an enhancer                  |
 | `analysis.js`          | Audio quality scoring, blocking and on a worker thread   |
 | `file-processing.js`   | WAV file enhancement with delay compensation             |
+| `handover-detector.js` | Handover detection in a mono WAV file (experimental)     |
 
 `analysis.js` demonstrates both `analyze` and `analyzeAsync`. The file processing example
 uses synchronous processing. For parallel batch processing, run several processes.
@@ -31,7 +32,8 @@ Then set your license key, from
 export AIC_SDK_LICENSE="your-license-key"
 ```
 
-Each example downloads the model it needs into `./models` on first run.
+Each example downloads the model it needs into `./models` on first run, except
+`handover-detector.js`, which takes the path of a local handover model.
 
 ## Running
 
@@ -46,12 +48,14 @@ node examples/energy-vad.js
 node examples/analysis.js
 ```
 
-The file example takes a WAV path. It also needs `wavefile`, which `pnpm install` already
+The file examples take a WAV path. They also need `wavefile`, which `pnpm install` already
 provides in this repository; outside it, install it alongside the SDK.
 
 ```bash
 node examples/file-processing.js --input speech.wav
 node examples/file-processing.js --input speech.wav --output enhanced.wav --enhancement 0.7
+
+node examples/handover-detector.js handover_model.aicmodel speech.wav --threshold 0.85
 ```
 
 `--model` selects the model and `--help` lists all options. A model only enhances up
@@ -60,10 +64,10 @@ Browse the catalogue at [artifacts.ai-coustics.io](https://artifacts.ai-coustics
 
 ## Choosing between sync and async
 
-`Processor` and `Vad` run on the calling thread. Use them in a dedicated worker or a batch
+`Enhancer` and `Vad` run on the calling thread. Use them in a dedicated worker or a batch
 script where blocking is acceptable.
 
-`ProcessorAsync` and `VadAsync` run processing on Node's libuv thread pool, keeping the event
+`EnhancerAsync` and `VadAsync` run processing on Node's libuv thread pool, keeping the event
 loop available for other work. Their constructors and `dispose()` methods are synchronous.
 
 - `process` copies the input and returns a promise for a new array. The input remains

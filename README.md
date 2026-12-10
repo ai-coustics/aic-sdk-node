@@ -19,10 +19,14 @@ Prebuilt binaries are published for macOS (x64, arm64), Linux (x64, arm64, glibc
 Windows (x64, arm64, MSVC). The native SDK is linked statically, so there is no separate
 library to install or put on a search path.
 
+The experimental `BatchEnhancer` can run on an NVIDIA GPU on glibc-based Linux; the musl
+binaries, for distributions such as Alpine, have no CUDA support. It needs cuBLAS and cuDNN on
+the dynamic loader's search path, for example through `LD_LIBRARY_PATH`.
+
 ## Quick start
 
 ```javascript
-const { Model, Processor } = require('@ai-coustics/aic-sdk')
+const { Model, Enhancer } = require('@ai-coustics/aic-sdk')
 
 async function main() {
   // Download a model once, or fetch one manually from https://artifacts.ai-coustics.io
@@ -33,18 +37,18 @@ async function main() {
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  const processor = new Processor(model, process.env.AIC_SDK_LICENSE)
-  processor.initialize(sampleRate, blockSize)
+  const enhancer = new Enhancer(model, process.env.AIC_SDK_LICENSE)
+  enhancer.initialize(sampleRate, blockSize)
 
   // Enhance a mono block in place
   const audio = new Float32Array(blockSize)
-  processor.process(audio)
+  enhancer.process(audio)
 }
 
 main()
 ```
 
-Processing is mono. For multichannel audio, mix down to mono or use one processor per
+Processing is mono. For multichannel audio, mix down to mono or use one enhancer per
 channel. Initialize each instance before passing audio. Blocks must contain exactly
 `blockSize` samples. Set the third `initialize` argument, `variableBlockSize`, to `true`
 to allow shorter blocks; longer blocks are always rejected. This also applies to VAD
@@ -62,11 +66,13 @@ Available models and their IDs are listed at
 [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io). Each class accepts the model types
 listed below and rejects other types:
 
-| Class                         | Accepted models     |
-| ----------------------------- | ------------------- |
-| `Processor`, `ProcessorAsync` | enhancement, bypass |
-| `Vad`, `VadAsync`             | dedicated VAD       |
-| `Analyzer`                    | analysis            |
+| Class                           | Accepted models     |
+| ------------------------------- | ------------------- |
+| `Enhancer`, `EnhancerAsync`     | enhancement, bypass |
+| `Vad`, `VadAsync`               | dedicated VAD       |
+| `Analyzer`                      | analysis            |
+| `experimental.BatchEnhancer`    | enhancement, bypass |
+| `experimental.HandoverDetector` | handover            |
 
 `Model.download` runs on Node's libuv thread pool and returns a promise for the model's path.
 `Model.fromFile` memory-maps the file. Do not modify or delete it while the model or any
@@ -77,14 +83,14 @@ instance created from it is still alive.
 Parameters can be changed while audio is being processed, through a context handle:
 
 ```javascript
-const { ProcessorParameter } = require('@ai-coustics/aic-sdk')
+const { EnhancerParameter } = require('@ai-coustics/aic-sdk')
 
-const context = processor.getContext()
+const context = enhancer.getContext()
 
-context.setParameter(ProcessorParameter.EnhancementLevel, 0.8)
-context.setParameter(ProcessorParameter.Bypass, 0)
+context.setParameter(EnhancerParameter.EnhancementLevel, 0.8)
+context.setParameter(EnhancerParameter.Bypass, 0)
 
-console.log(context.getParameter(ProcessorParameter.EnhancementLevel))
+console.log(context.getParameter(EnhancerParameter.EnhancementLevel))
 
 // Get the audio delay in samples to align the output with other streams
 console.log(context.getAudioDelay())
@@ -95,33 +101,33 @@ context.reset()
 
 ## Async processing
 
-`ProcessorAsync` and `VadAsync` run initialization and processing on Node's libuv thread pool.
+`EnhancerAsync` and `VadAsync` run initialization and processing on Node's libuv thread pool.
 Await these calls to keep the event loop available for other work, such as network requests.
 Construction and disposal remain synchronous.
 
-Use `Processor` or `Vad` on a dedicated worker thread, or in a batch script that can block
+Use `Enhancer` or `Vad` on a dedicated worker thread, or in a batch script that can block
 the calling thread. These classes process each block without a promise or input copy.
 
 ```javascript
-const { Model, ProcessorAsync } = require('@ai-coustics/aic-sdk')
+const { Model, EnhancerAsync } = require('@ai-coustics/aic-sdk')
 
-const processor = await new ProcessorAsync(model, process.env.AIC_SDK_LICENSE).withConfig(sampleRate, blockSize)
+const enhancer = await new EnhancerAsync(model, process.env.AIC_SDK_LICENSE).withConfig(sampleRate, blockSize)
 
 // The input remains unmodified; the promise resolves to the enhanced samples.
 const audio = new Float32Array(blockSize)
-const enhanced = await processor.process(audio)
+const enhanced = await enhancer.process(audio)
 ```
 
 Both async classes copy the input before queuing work and return a new `Float32Array`.
-`ProcessorAsync.process` returns enhanced samples; `VadAsync.process` returns the original
+`EnhancerAsync.process` returns enhanced samples; `VadAsync.process` returns the original
 samples. The caller's input remains unmodified.
 
 Context creation is asynchronous. The returned context's methods are synchronous and can
 be used while processing runs:
 
 ```javascript
-const context = await processor.getContext()
-context.setParameter(ProcessorParameter.EnhancementLevel, 0.8)
+const context = await enhancer.getContext()
+context.setParameter(EnhancerParameter.EnhancementLevel, 0.8)
 ```
 
 ### Running several streams
@@ -131,11 +137,11 @@ calls on one instance are not guaranteed to execute in submission order. Separat
 can process streams concurrently.
 
 ```javascript
-const processors = await Promise.all(
-  streams.map(() => new ProcessorAsync(model, licenseKey).withConfig(sampleRate, blockSize)),
+const enhancers = await Promise.all(
+  streams.map(() => new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)),
 )
 
-const enhanced = await Promise.all(processors.map((processor, i) => processor.process(blocks[i])))
+const enhanced = await Promise.all(enhancers.map((enhancer, i) => enhancer.process(blocks[i])))
 ```
 
 Work runs on Node's libuv thread pool, which is four threads by default and shared with
@@ -148,9 +154,45 @@ UV_THREADPOOL_SIZE=16 node server.js
 
 `AIC_NUM_THREADS` does not apply to these bindings; async audio work uses libuv.
 
+## Handover detection (experimental)
+
+Use a handover model with `experimental.HandoverDetector`:
+
+```javascript
+const { HandoverDetector, HandoverDetectorParameter } = require('@ai-coustics/aic-sdk').experimental
+
+const model = Model.fromFile('/path/to/handover_model.aicmodel')
+const sampleRate = model.getOptimalSampleRate()
+const blockSize = model.getOptimalBlockSize(sampleRate)
+const detector = new HandoverDetector(model, licenseKey)
+detector.initialize(sampleRate, blockSize)
+const context = detector.getContext()
+context.setParameter(HandoverDetectorParameter.Threshold, 0.85)
+
+const audio = new Float32Array(blockSize)
+detector.process(audio) // Leaves the audio unchanged and returns undefined.
+console.log(context.isHandoverDetected(), context.getRawHandoverProbability())
+context.reset() // Clears predictions and stream state; retains the threshold.
+```
+
+A handover is emitted once after consecutive frames meet the threshold for the
+model's minimum detection duration. A sustained run does not emit another event
+until a frame no longer meets the threshold. `isHandoverDetected()` reports and
+atomically consumes pending detections. Events remain pending across processing
+calls until read or reset; multiple events before a read produce one `true` result.
+Reading through any context consumes the pending detection for all contexts sharing
+that detector. Calls completing no model frames preserve pending detections and
+the latest raw probability.
+
+`getPredictionDelay()` reports signal processing delay in samples, excluding
+the minimum detection duration. Contexts may outlive the detector, but stop
+receiving predictions once it is destroyed.
+These APIs may change or be removed. See the
+[handover example](examples/handover-detector.js) for processing an audio file.
+
 ## Voice activity detection
 
-VAD runs a dedicated VAD model and is driven independently of any processor.
+VAD runs a dedicated VAD model and is driven independently of any enhancer.
 
 ```javascript
 const { Model, Vad, VadParameter } = require('@ai-coustics/aic-sdk')
@@ -177,15 +219,15 @@ console.log(context.getRawVadProbability())
 ### Run the VAD on the original audio
 
 When enhancement and detection run together, feed the VAD the **original** input, not the
-processor's output. Enhancement is designed to change the signal, so detecting on its output
+enhancer's output. Enhancement is designed to change the signal, so detecting on its output
 means running the VAD on audio that no longer matches what its model expects, and it stacks
-the processor's delay on top of the prediction delay. Because `vad.process` leaves its input
+the enhancer's delay on top of the prediction delay. Because `vad.process` leaves its input
 untouched, run it before enhancement. Configure both instances with the same sample rate and
 block size:
 
 ```javascript
 vad.process(block) // reads the block
-processor.process(block) // enhances it in place
+enhancer.process(block) // enhances it in place
 ```
 
 The two delays describe different things and are independent:
@@ -200,33 +242,33 @@ the input audio.
 
 ### Energy-based voice activity detection
 
-An enhancement processor can detect speech in its enhanced signal before output mixing,
+An enhancer can detect speech in its enhanced signal before output mixing,
 without loading a separate VAD model. Create a context before processing and read it after
 each block:
 
 ```javascript
 const { VadParameter } = require('@ai-coustics/aic-sdk')
 
-const vadContext = processor.getEnergyVadContext()
+const vadContext = enhancer.getEnergyVadContext()
 
 // The energy VAD uses 1.0 to 15.0; higher values detect quieter speech.
 vadContext.setParameter(VadParameter.Sensitivity, 6.0)
 
-processor.process(block)
+enhancer.process(block)
 console.log(vadContext.isSpeechDetected())
 
-// Equal to the processor's audio delay
+// Equal to the enhancer's audio delay
 console.log(vadContext.getPredictionDelay())
 
 // Clear the prediction on a stream discontinuity or seek
 vadContext.reset()
 ```
 
-Contexts from one processor share a detector, and their methods can be called while audio
-is being processed. A context stays valid after its processor is disposed, but receives no
+Contexts from one enhancer share a detector, and their methods can be called while audio
+is being processed. A context stays valid after its enhancer is disposed, but receives no
 more audio. Creating a context keeps inference active even when processing is bypassed or
-the enhancement level is zero. `processor.getContext().reset()` also resets the energy VAD.
-On `ProcessorAsync`, `getEnergyVadContext()` returns a promise.
+the enhancement level is zero. `enhancer.getContext().reset()` also resets the energy VAD.
+On `EnhancerAsync`, `getEnergyVadContext()` returns a promise.
 
 Use `Vad` with a dedicated VAD model for a speech probability (`getRawVadProbability()`) or
 detection that does not depend on an enhancement model.
@@ -274,17 +316,21 @@ Telemetry follows the runtime environment (e.g. `AIC_SDK_OTEL_ENABLE`). To overr
 single instance:
 
 ```javascript
-const processor = new Processor(model, licenseKey, {
+const enhancer = new Enhancer(model, licenseKey, {
   enable: true,
   sessionId: 'my-session',
   exportIntervalMs: 60000,
 })
 ```
 
+The same `otelConfig` parameter is available on `EnhancerAsync`, `Vad`, `VadAsync` and the
+experimental `HandoverDetector`. The experimental `BatchEnhancer` accepts it but currently
+ignores it.
+
 A telemetry session ends when its native object is destroyed. Use `terminateSession()` to
-request termination at a specific lifecycle event. Once termination is handled, processors
+request termination at a specific lifecycle event. Once termination is handled, enhancers
 and VADs can no longer process audio, and analyzers can no longer analyze buffered audio.
-On `ProcessorAsync` and `VadAsync`, termination runs on a libuv worker thread and returns
+On `EnhancerAsync` and `VadAsync`, termination runs on a libuv worker thread and returns
 a promise because it may block.
 
 If your license key is a JWT, refresh it in place instead of rebuilding the object:
@@ -295,8 +341,9 @@ context.updateBearerToken(renewedJwt)
 
 ## Memory management
 
-`Model`, `Processor`, `ProcessorAsync`, `Vad`, `VadAsync` and `Analyzer` hold large native
-allocations behind small JavaScript objects. The binding reports estimated native memory
+`Model`, `Enhancer`, `EnhancerAsync`, `Vad`, `VadAsync`, `Analyzer` and the experimental
+`BatchEnhancer` and `HandoverDetector` hold large native allocations behind small JavaScript
+objects. The binding reports estimated native memory
 usage to V8 so the garbage collector can account for these allocations. This influences
 collection frequency but does not guarantee when an object will be released.
 
@@ -304,12 +351,12 @@ Use `dispose()` to release native resources at a specific point instead of waiti
 garbage collection:
 
 ```javascript
-const processor = new Processor(model, licenseKey)
+const enhancer = new Enhancer(model, licenseKey)
 try {
-  processor.initialize(sampleRate, blockSize)
-  processor.process(block)
+  enhancer.initialize(sampleRate, blockSize)
+  enhancer.process(block)
 } finally {
-  processor.dispose()
+  enhancer.dispose()
 }
 ```
 
@@ -317,7 +364,7 @@ After `dispose()`, all methods except `dispose()` fail; repeated disposal has no
 Async methods reject their promises. Disposal blocks the calling thread if a worker holds
 the native object's lock. Queued work that acquires the lock after disposal fails.
 
-Disposing a model releases its reference to the model data. Processors, VADs and analyzers
+Disposing a model releases its reference to the model data. Enhancers, VADs and analyzers
 created from it retain their own references and remain usable.
 
 Cleanup timing also affects native memory usage:

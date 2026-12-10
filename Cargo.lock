@@ -10,9 +10,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aic-model-downloader"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5336c01a7b6b0948ce57ea6433e27b5c8dca386ea130f8fa05fbd68761548ae"
+checksum = "27cc42d9f6c0255c28b28ef2ff50efb7e7c586f9f5b1267788378e86b20b9286"
 dependencies = [
  "serde",
  "serde_json",
@@ -24,20 +24,22 @@ dependencies = [
 
 [[package]]
 name = "aic-sdk"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f027669ecaf8fe9cd885a30024793de5c6a4e26e28c63eeb43e6d97c86803e52"
+checksum = "11b9bae7308e1eb51c9347f01f9fe1f5be0c3b057afc2678d5254accd2d23113"
 dependencies = [
  "aic-model-downloader",
  "aic-sdk-sys",
+ "atomic-waker",
+ "futures-executor",
  "thiserror",
 ]
 
 [[package]]
 name = "aic-sdk-sys"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d08e29c3aa41a45ceb066e5cd758d299ede5f26da9d4d8d83258e6c117d64782"
+checksum = "ffb10a4aadf62dd19783e68e06df4638c1439a0b3b7e34da9b00046a4224cf16"
 dependencies = [
  "flate2",
  "quote",
@@ -50,13 +52,20 @@ dependencies = [
 
 [[package]]
 name = "aic_sdk_node"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "aic-sdk",
  "napi",
  "napi-build",
  "napi-derive",
+ "tokio",
 ]
+
+[[package]]
+name = "atomic-waker"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "base64"
@@ -442,6 +451,7 @@ dependencies = [
  "napi-sys",
  "nohash-hasher",
  "rustc-hash",
+ "tokio",
 ]
 
 [[package]]
@@ -751,6 +761,27 @@ name = "thiserror-impl"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
+name = "tokio"
+version = "1.54.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+dependencies = [
+ "pin-project-lite",
+ "tokio-macros",
+]
+
+[[package]]
+name = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.27.0
+
+This release updates the underlying ai-coustics SDK to 0.27.0.
+
+### Breaking Changes
+
+#### Processor renamed to enhancer
+
+Every class named "processor" is now named "enhancer".
+Methods and behavior are unchanged. The old names are no longer available.
+
+##### What changed
+
+| Before (0.26.0)      | Now                 |
+| -------------------- | ------------------- |
+| `Processor`          | `Enhancer`          |
+| `ProcessorAsync`     | `EnhancerAsync`     |
+| `ProcessorContext`   | `EnhancerContext`   |
+| `ProcessorParameter` | `EnhancerParameter` |
+
+##### Before
+
+```javascript
+const processor = new Processor(model, licenseKey)
+processor.initialize(sampleRate, blockSize)
+processor.getContext().setParameter(ProcessorParameter.EnhancementLevel, 0.8)
+processor.process(audioBlock)
+```
+
+##### After
+
+```javascript
+const enhancer = new Enhancer(model, licenseKey)
+enhancer.initialize(sampleRate, blockSize)
+enhancer.getContext().setParameter(EnhancerParameter.EnhancementLevel, 0.8)
+enhancer.process(audioBlock)
+```
+
+#### New model file version
+
+This release requires model file version 9.
+Re-download your models so the SDK does not reject them with a "model version is not supported" error.
+See the [compatibility matrix](https://docs.ai-coustics.com/reference/sdk/compatibility-matrix).
+
+### New Features
+
+The following APIs are experimental. They live in the `experimental` namespace and may change or be removed.
+
+- `BatchEnhancer` and `BatchEnhancerStream` batch audio from multiple streams through a shared
+  enhancement model. `Backend.Cpu` runs the model on the CPU. `Backend.Cuda` runs it on an NVIDIA
+  GPU and is available on glibc-based Linux only; elsewhere creating the enhancer throws an error.
+  cuBLAS and cuDNN must be on the dynamic loader's search path; the GPU needs a CUDA 13.0 or newer
+  driver (R580+). `BatchEnhancerStream.processAsync()` returns a promise of the enhanced block,
+  which resolves once the model has run on the block.
+- `HandoverDetector` predicts conversational turn handovers from streaming audio.
+
+### Bug Fixes
+
+- Fixed a race where `Analyzer.reset()` could be missed if its audio collector
+  was still handling a previous reset.
+
 ## 0.26.0 - 2026-11-05
 
 This release updates the underlying ai-coustics SDK to 0.26.0.

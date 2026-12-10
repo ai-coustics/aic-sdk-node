@@ -2,7 +2,7 @@
 [package]
 edition = "2024"
 name = "aic_sdk_node"
-version = "0.26.0"
+version = "0.27.0"
 
 [lib]
 crate-type = ["cdylib"]
@@ -11,9 +11,15 @@ crate-type = ["cdylib"]
 # `download-lib` fetches the matching prebuilt native library for $TARGET during the
 # build, so each `napi build --target <triple>` produces a self-contained `.node`
 # with no runtime library discovery. `download-model` backs `Model.download`.
-aic-sdk = { version = "0.26.0", features = ["download-lib", "download-model"] }
-napi = { version = "3.12.4", default-features = false, features = ["napi4"] }
+aic-sdk = { version = "0.27.0", features = ["download-lib", "download-model"] }
+# `tokio_rt` provides the runtime that schedules `experimental.BatchEnhancer` batches and
+# resolves `BatchEnhancerStream.processAsync` promises without blocking libuv threads.
+napi = { version = "3.12.4", default-features = false, features = [
+  "napi4",
+  "tokio_rt",
+] }
 napi-derive = "3.0.0"
+tokio = { version = "1", features = ["macros", "sync", "time"] }
 
 [build-dependencies]
 napi-build = "2"
