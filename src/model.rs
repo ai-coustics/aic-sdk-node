@@ -10,7 +10,7 @@ use napi_derive::napi;
 /// A loaded ai-coustics model.
 ///
 /// The same model can be used to create multiple independent instances of a compatible
-/// processor, VAD or analyzer. Each instance retains a reference to the model data,
+/// enhancer, VAD or analyzer. Each instance retains a reference to the model data,
 /// so the `Model` handle can be disposed or garbage collected first.
 #[napi(custom_finalize)]
 pub struct Model {
@@ -39,7 +39,7 @@ impl Model {
   /// Loads a model from a `.aicmodel` file.
   ///
   /// The SDK memory-maps the file. Do not modify or delete it while the model or any
-  /// processor, VAD or analyzer created from it is still alive.
+  /// enhancer, VAD or analyzer created from it is still alive.
   ///
   /// Download models with {@link Model.download}. Available model IDs are listed at
   /// <https://artifacts.ai-coustics.io>.

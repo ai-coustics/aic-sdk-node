@@ -2,10 +2,10 @@ use crate::{
   claim_sdk_id,
   disposable_slot::{DisposableSlot, lock},
   energy_vad::EnergyVadContext,
+  enhancer::{EnhancerContext, OtelConfig, audio_config},
   error::{Result, map_err},
   mem,
   model::Model,
-  processor::{OtelConfig, ProcessorContext, audio_config},
 };
 
 use napi::{
@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 /// Initialization, processing and context creation run on Node's libuv thread pool and
 /// return promises. Construction and disposal are synchronous.
 ///
-/// Use {@link Processor} when processing should run on the calling thread.
+/// Use {@link Enhancer} when processing should run on the calling thread.
 ///
 /// ### Threading
 ///
@@ -32,11 +32,11 @@ use std::sync::{Arc, Mutex};
 /// work. Set `UV_THREADPOOL_SIZE` before starting Node to change its size.
 /// `AIC_NUM_THREADS` does not apply to these bindings.
 #[napi(custom_finalize)]
-pub struct ProcessorAsync {
-  slot: Arc<Mutex<DisposableSlot<aic_sdk::Processor<'static>>>>,
+pub struct EnhancerAsync {
+  slot: Arc<Mutex<DisposableSlot<aic_sdk::Enhancer<'static>>>>,
 }
 
-impl ObjectFinalize for ProcessorAsync {
+impl ObjectFinalize for EnhancerAsync {
   fn finalize(self, env: Env) -> Result<()> {
     // Release the object and V8 memory estimate only for the last shared handle.
     // A pending task can retain the slot beyond finalization; see `DisposableSlot`.
@@ -49,11 +49,11 @@ impl ObjectFinalize for ProcessorAsync {
 }
 
 #[napi]
-impl ProcessorAsync {
-  /// Creates a new async speech enhancement processor.
+impl EnhancerAsync {
+  /// Creates a new async speech enhancer.
   ///
   /// Construction is synchronous and throws if creation fails. Await
-  /// {@link ProcessorAsync#initialize} or {@link ProcessorAsync#withConfig} before processing audio.
+  /// {@link EnhancerAsync#initialize} or {@link EnhancerAsync#withConfig} before processing audio.
   ///
   /// @param model - Enhancement or bypass model. Other model types are rejected.
   /// @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
@@ -70,9 +70,9 @@ impl ProcessorAsync {
     claim_sdk_id();
     let inner = match otel_config {
       Some(config) => {
-        aic_sdk::Processor::with_otel_config(model_inner, &license_key, &config.into())
+        aic_sdk::Enhancer::with_otel_config(model_inner, &license_key, &config.into())
       }
-      None => aic_sdk::Processor::new(model_inner, &license_key),
+      None => aic_sdk::Enhancer::new(model_inner, &license_key),
     };
     let inner = map_err(inner)?;
 
@@ -80,13 +80,13 @@ impl ProcessorAsync {
       slot: Arc::new(Mutex::new(DisposableSlot::new(
         env,
         inner,
-        "ProcessorAsync",
-        mem::PROCESSOR_BYTES,
+        "EnhancerAsync",
+        mem::ENHANCER_BYTES,
       ))),
     })
   }
 
-  /// Destroys the native processor and releases its telemetry session.
+  /// Destroys the native enhancer and releases its telemetry session.
   ///
   /// Use this for cleanup at a specific point instead of waiting for garbage collection.
   /// After disposal, all methods except `dispose()` fail. Repeated disposal has no effect.
@@ -98,32 +98,33 @@ impl ProcessorAsync {
     lock(&self.slot).release(env);
   }
 
-  /// Initializes the processor and returns a promise for a handle to the initialized instance.
+  /// Initializes the enhancer and returns a promise for a handle to the initialized instance.
   ///
-  /// Uses the same configuration as {@link ProcessorAsync#initialize}. The returned handle and
+  /// Uses the same configuration as {@link EnhancerAsync#initialize}. The returned handle and
   /// this object share the same native instance; disposing either invalidates both.
   ///
   /// ```javascript
-  /// const processor = await new ProcessorAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+  /// const enhancer = await new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)
   /// ```
-  #[napi(ts_return_type = "Promise<ProcessorAsync>")]
+  #[napi(ts_return_type = "Promise<EnhancerAsync>")]
   pub fn with_config(
     &self,
     sample_rate: u32,
     block_size: u32,
     variable_block_size: Option<bool>,
-  ) -> AsyncTask<ProcessorWithConfigTask> {
-    AsyncTask::new(ProcessorWithConfigTask {
+  ) -> AsyncTask<EnhancerWithConfigTask> {
+    AsyncTask::new(EnhancerWithConfigTask {
       slot: self.slot.clone(),
       config: audio_config(sample_rate, block_size, variable_block_size),
     })
   }
 
-  /// Configures the processor for the given audio format.
+  /// Configures the enhancer for the given audio format.
   ///
   /// Await this method before processing audio. Use {@link Model#getOptimalSampleRate} and
   /// {@link Model#getOptimalBlockSize} for the lowest delay.
-  /// Initialization allocates memory and runs on a libuv worker thread.
+  /// Initialization allocates memory and runs on a libuv worker thread. See
+  /// {@link Enhancer#initialize} for the effects of failed and repeated initialization.
   ///
   /// @param sampleRate - Audio sample rate in Hz.
   /// @param blockSize - Number of mono samples per block.
@@ -135,8 +136,8 @@ impl ProcessorAsync {
     sample_rate: u32,
     block_size: u32,
     variable_block_size: Option<bool>,
-  ) -> AsyncTask<ProcessorInitializeTask> {
-    AsyncTask::new(ProcessorInitializeTask {
+  ) -> AsyncTask<EnhancerInitializeTask> {
+    AsyncTask::new(EnhancerInitializeTask {
       slot: self.slot.clone(),
       config: audio_config(sample_rate, block_size, variable_block_size),
     })
@@ -152,27 +153,27 @@ impl ProcessorAsync {
   /// Await each call before submitting the next block.
   ///
   /// ```javascript
-  /// const enhanced = await processor.process(block)
+  /// const enhanced = await enhancer.process(block)
   /// ```
   // Specify ArrayBuffer so the result is assignable to a variable inferred from
   // `new Float32Array(n)`. The returned buffer is never a SharedArrayBuffer.
   #[napi(ts_return_type = "Promise<Float32Array<ArrayBuffer>>")]
-  pub fn process(&self, audio: Float32Array) -> AsyncTask<ProcessorProcessTask> {
-    AsyncTask::new(ProcessorProcessTask {
+  pub fn process(&self, audio: Float32Array) -> AsyncTask<EnhancerProcessTask> {
+    AsyncTask::new(EnhancerProcessTask {
       slot: self.slot.clone(),
       // Copy on the JavaScript thread so the worker owns its input.
       audio: audio.to_vec(),
     })
   }
 
-  /// Returns a promise for a {@link ProcessorContext} to control this processor.
+  /// Returns a promise for an {@link EnhancerContext} to control this enhancer.
   ///
   /// Context creation runs on a worker thread because it may wait for processing to
   /// release the instance lock. The returned context's methods are synchronous and can
   /// be called while audio is being processed.
-  #[napi(ts_return_type = "Promise<ProcessorContext>")]
-  pub fn get_context(&self) -> AsyncTask<ProcessorContextTask> {
-    AsyncTask::new(ProcessorContextTask {
+  #[napi(ts_return_type = "Promise<EnhancerContext>")]
+  pub fn get_context(&self) -> AsyncTask<EnhancerContextTask> {
+    AsyncTask::new(EnhancerContextTask {
       slot: self.slot.clone(),
     })
   }
@@ -183,58 +184,58 @@ impl ProcessorAsync {
   /// release the instance lock. The returned context's methods are synchronous and can
   /// be called while audio is being processed.
   ///
-  /// See {@link Processor#getEnergyVadContext} for details.
+  /// See {@link Enhancer#getEnergyVadContext} for details.
   #[napi(ts_return_type = "Promise<EnergyVadContext>")]
-  pub fn get_energy_vad_context(&self) -> AsyncTask<ProcessorEnergyVadContextTask> {
-    AsyncTask::new(ProcessorEnergyVadContextTask {
+  pub fn get_energy_vad_context(&self) -> AsyncTask<EnhancerEnergyVadContextTask> {
+    AsyncTask::new(EnhancerEnergyVadContextTask {
       slot: self.slot.clone(),
     })
   }
 
-  /// Terminates the telemetry session associated with this processor.
+  /// Terminates the telemetry session associated with this enhancer.
   ///
-  /// Once termination is handled, the processor can no longer process audio.
+  /// Once termination is handled, the enhancer can no longer process audio.
   /// The session also ends when the native object is destroyed. Use this method when
   /// termination must be requested at a specific lifecycle event.
   ///
   /// Termination runs on a libuv worker thread because it may block.
   /// If another session is still active, termination can complete asynchronously.
   #[napi(ts_return_type = "Promise<void>")]
-  pub fn terminate_session(&self) -> AsyncTask<ProcessorTerminateTask> {
-    AsyncTask::new(ProcessorTerminateTask {
+  pub fn terminate_session(&self) -> AsyncTask<EnhancerTerminateTask> {
+    AsyncTask::new(EnhancerTerminateTask {
       slot: self.slot.clone(),
     })
   }
 }
 
-pub struct ProcessorWithConfigTask {
-  slot: Arc<Mutex<DisposableSlot<aic_sdk::Processor<'static>>>>,
-  config: aic_sdk::ProcessorConfig,
+pub struct EnhancerWithConfigTask {
+  slot: Arc<Mutex<DisposableSlot<aic_sdk::Enhancer<'static>>>>,
+  config: aic_sdk::AudioConfig,
 }
 
-impl Task for ProcessorWithConfigTask {
+impl Task for EnhancerWithConfigTask {
   type Output = ();
-  type JsValue = ProcessorAsync;
+  type JsValue = EnhancerAsync;
 
   fn compute(&mut self) -> Result<()> {
     map_err(lock(&self.slot).get_mut()?.initialize(&self.config))
   }
 
-  fn resolve(&mut self, _env: Env, _: ()) -> Result<ProcessorAsync> {
+  fn resolve(&mut self, _env: Env, _: ()) -> Result<EnhancerAsync> {
     // The returned handle shares the native instance and its existing memory report.
     // If disposal occurred during initialization, this handle is also disposed.
-    Ok(ProcessorAsync {
+    Ok(EnhancerAsync {
       slot: self.slot.clone(),
     })
   }
 }
 
-pub struct ProcessorInitializeTask {
-  slot: Arc<Mutex<DisposableSlot<aic_sdk::Processor<'static>>>>,
-  config: aic_sdk::ProcessorConfig,
+pub struct EnhancerInitializeTask {
+  slot: Arc<Mutex<DisposableSlot<aic_sdk::Enhancer<'static>>>>,
+  config: aic_sdk::AudioConfig,
 }
 
-impl Task for ProcessorInitializeTask {
+impl Task for EnhancerInitializeTask {
   type Output = ();
   type JsValue = ();
 
@@ -247,12 +248,12 @@ impl Task for ProcessorInitializeTask {
   }
 }
 
-pub struct ProcessorProcessTask {
-  slot: Arc<Mutex<DisposableSlot<aic_sdk::Processor<'static>>>>,
+pub struct EnhancerProcessTask {
+  slot: Arc<Mutex<DisposableSlot<aic_sdk::Enhancer<'static>>>>,
   audio: Vec<f32>,
 }
 
-impl Task for ProcessorProcessTask {
+impl Task for EnhancerProcessTask {
   type Output = Vec<f32>;
   type JsValue = Float32Array;
 
@@ -270,33 +271,33 @@ impl Task for ProcessorProcessTask {
   }
 }
 
-pub struct ProcessorContextTask {
-  slot: Arc<Mutex<DisposableSlot<aic_sdk::Processor<'static>>>>,
+pub struct EnhancerContextTask {
+  slot: Arc<Mutex<DisposableSlot<aic_sdk::Enhancer<'static>>>>,
 }
 
-impl Task for ProcessorContextTask {
-  type Output = aic_sdk::ProcessorContext;
-  type JsValue = ProcessorContext;
+impl Task for EnhancerContextTask {
+  type Output = aic_sdk::EnhancerContext;
+  type JsValue = EnhancerContext;
 
-  fn compute(&mut self) -> Result<aic_sdk::ProcessorContext> {
+  fn compute(&mut self) -> Result<aic_sdk::EnhancerContext> {
     Ok(lock(&self.slot).get()?.context())
   }
 
-  fn resolve(&mut self, _env: Env, context: aic_sdk::ProcessorContext) -> Result<ProcessorContext> {
-    Ok(ProcessorContext { inner: context })
+  fn resolve(&mut self, _env: Env, context: aic_sdk::EnhancerContext) -> Result<EnhancerContext> {
+    Ok(EnhancerContext { inner: context })
   }
 }
 
-pub struct ProcessorEnergyVadContextTask {
-  slot: Arc<Mutex<DisposableSlot<aic_sdk::Processor<'static>>>>,
+pub struct EnhancerEnergyVadContextTask {
+  slot: Arc<Mutex<DisposableSlot<aic_sdk::Enhancer<'static>>>>,
 }
 
-impl Task for ProcessorEnergyVadContextTask {
+impl Task for EnhancerEnergyVadContextTask {
   type Output = aic_sdk::EnergyVadContext;
   type JsValue = EnergyVadContext;
 
   fn compute(&mut self) -> Result<aic_sdk::EnergyVadContext> {
-    Ok(lock(&self.slot).get_mut()?.energy_vad_context())
+    Ok(lock(&self.slot).get()?.energy_vad_context())
   }
 
   fn resolve(&mut self, _env: Env, context: aic_sdk::EnergyVadContext) -> Result<EnergyVadContext> {
@@ -304,11 +305,11 @@ impl Task for ProcessorEnergyVadContextTask {
   }
 }
 
-pub struct ProcessorTerminateTask {
-  slot: Arc<Mutex<DisposableSlot<aic_sdk::Processor<'static>>>>,
+pub struct EnhancerTerminateTask {
+  slot: Arc<Mutex<DisposableSlot<aic_sdk::Enhancer<'static>>>>,
 }
 
-impl Task for ProcessorTerminateTask {
+impl Task for EnhancerTerminateTask {
   type Output = ();
   type JsValue = ();
 

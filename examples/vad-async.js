@@ -1,9 +1,9 @@
 // Voice activity detection on Node's libuv thread pool.
 //
 // `process` returns a promise for a copy of the original samples. The final example
-// passes this audio to an enhancement processor after detection.
+// passes this audio to an enhancer after detection.
 
-const { Model, ProcessorAsync, VadAsync, VadParameter, getVersion } = require('..')
+const { Model, EnhancerAsync, VadAsync, VadParameter, getVersion } = require('..')
 
 const VAD_MODEL_ID = 'vad-ms-2.1-xxs-16khz'
 const ENHANCEMENT_MODEL_ID = 'quail-vf-2.3-s-16khz'
@@ -56,26 +56,26 @@ async function main() {
 
   // Configure both instances with the same block size to share input blocks.
   // Models may have different optimal block sizes.
-  const processor = await new ProcessorAsync(enhancementModel, licenseKey).withConfig(sampleRate, blockSize)
-  const processorContext = await processor.getContext()
+  const enhancer = await new EnhancerAsync(enhancementModel, licenseKey).withConfig(sampleRate, blockSize)
+  const enhancerContext = await enhancer.getContext()
 
   for (let i = 0; i < 10; i += 1) {
     // Read a new input block for each iteration; do not reuse enhanced output as VAD input.
     const block = Float32Array.from({ length: blockSize }, () => (Math.random() - 0.5) * 0.2)
 
-    // The VAD sees the input, then the processor enhances it.
-    const enhanced = await processor.process(await vad.process(block))
+    // The VAD sees the input, then the enhancer enhances it.
+    const enhanced = await enhancer.process(await vad.process(block))
 
     // Hand the enhanced audio on to playback or an encoder from here.
     console.log(`Block ${i}: speech ${context.isSpeechDetected()}, ${enhanced.length} samples out`)
   }
 
   // Audio delay and VAD prediction delay are independent measurements in samples.
-  console.log('Audio delay:', processorContext.getAudioDelay(), 'samples')
+  console.log('Audio delay:', enhancerContext.getAudioDelay(), 'samples')
   console.log('Prediction delay:', context.getPredictionDelay(), 'samples')
 
   await vad.terminateSession()
-  await processor.terminateSession()
+  await enhancer.terminateSession()
   console.log('\nAsync VAD example completed successfully')
 }
 

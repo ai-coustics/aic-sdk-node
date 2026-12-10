@@ -1,10 +1,10 @@
 use crate::{
   claim_sdk_id,
   disposable_slot::DisposableSlot,
+  enhancer::{OtelConfig, audio_config},
   error::{Result, map_err},
   mem,
   model::Model,
-  processor::{OtelConfig, audio_config},
 };
 
 use napi::{Env, bindgen_prelude::Float32Array, bindgen_prelude::ObjectFinalize};
@@ -58,15 +58,15 @@ impl From<VadParameter> for aic_sdk::VadParameter {
 /// Detects speech using a dedicated VAD model.
 ///
 /// Enhancement models provide energy-based detection through
-/// {@link Processor#getEnergyVadContext} instead.
+/// {@link Enhancer#getEnergyVadContext} instead.
 ///
 /// Call {@link Vad#initialize}, then pass mono audio to {@link Vad#process}.
 /// Processing leaves the audio unmodified and updates the prediction, which can be read
 /// through a {@link VadContext}.
 ///
 /// When using enhancement and detection together, pass the original input to the VAD
-/// before calling {@link Processor#process}. Enhanced audio changes the signal seen by
-/// the VAD and adds the processor's audio delay to the prediction delay.
+/// before calling {@link Enhancer#process}. Enhanced audio changes the signal seen by
+/// the VAD and adds the enhancer's audio delay to the prediction delay.
 #[napi(custom_finalize)]
 pub struct Vad {
   // Only the JavaScript thread accesses this slot. Async classes use a shared, locked slot.
@@ -89,7 +89,7 @@ impl Vad {
   /// {@link Vad#initialize} before processing audio.
   ///
   /// @param model - Dedicated VAD model. Other model types are rejected; for an enhancement
-  ///   model, use {@link Processor#getEnergyVadContext}.
+  ///   model, use {@link Enhancer#getEnergyVadContext}.
   /// @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
   /// @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
   ///   the runtime environment.
@@ -109,7 +109,7 @@ impl Vad {
     let inner = map_err(inner)?;
 
     Ok(Self {
-      slot: DisposableSlot::new(env, inner, "Vad", mem::PROCESSOR_BYTES),
+      slot: DisposableSlot::new(env, inner, "Vad", mem::ENHANCER_BYTES),
     })
   }
 
@@ -127,6 +127,12 @@ impl Vad {
   /// Call this method before processing audio. Use {@link Model#getOptimalSampleRate} and
   /// {@link Model#getOptimalBlockSize} for the most frequent prediction updates.
   /// This method allocates memory; avoid calling it from audio processing callbacks.
+  ///
+  /// If initialization fails, the VAD is left uninitialized. A successful
+  /// initialization must be completed before processing audio again.
+  ///
+  /// Successful reinitialization clears the audio buffers, model state, and published predictions.
+  /// The configured VAD parameters are retained.
   ///
   /// @param sampleRate - Audio sample rate in Hz.
   /// @param blockSize - Number of mono samples per block.
@@ -230,16 +236,22 @@ impl VadContext {
   /// `delaySamples * 1000 / sampleRate`.
   ///
   /// Use this delay to align speech decisions with the input audio. It is independent of
-  /// a processor's audio delay; VAD processing does not delay or modify the audio.
+  /// an enhancer's audio delay; VAD processing does not delay or modify the audio.
   #[napi]
   pub fn get_prediction_delay(&self) -> u32 {
     self.inner.prediction_delay() as u32
   }
 
-  /// Clears internal state and buffers, including the published speech decision and probability.
+  /// Clears published predictions immediately and requests a stream, model, and
+  /// VAD reset before the next processing call.
   ///
-  /// Call this when the stream is interrupted or when seeking to prevent predictions
-  /// from using previous audio. The VAD remains initialized with its configured settings.
+  /// Reset does not wait for or cancel an in-flight processing call. That call may
+  /// publish pre-reset predictions after reset returns. Ignore those predictions until
+  /// a subsequent processing call has handled the reset and completed.
+  ///
+  /// For a clean stream boundary when interrupting or seeking, stop submitting audio,
+  /// wait for in-flight processing to finish, reset, and then resume processing.
+  /// The VAD stays initialized and retains its configured settings.
   #[napi]
   pub fn reset(&self) {
     self.inner.reset()

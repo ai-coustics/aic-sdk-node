@@ -1,10 +1,10 @@
 use crate::{
   claim_sdk_id,
   disposable_slot::{DisposableSlot, lock},
+  enhancer::{OtelConfig, audio_config},
   error::{Result, map_err},
   mem,
   model::Model,
-  processor::{OtelConfig, audio_config},
   vad::VadContext,
 };
 
@@ -57,7 +57,7 @@ impl VadAsync {
   /// {@link VadAsync#initialize} or {@link VadAsync#withConfig} before processing audio.
   ///
   /// @param model - Dedicated VAD model. Other model types are rejected; for an enhancement
-  ///   model, use {@link ProcessorAsync#getEnergyVadContext}.
+  ///   model, use {@link EnhancerAsync#getEnergyVadContext}.
   /// @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
   /// @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
   ///   the runtime environment.
@@ -81,7 +81,7 @@ impl VadAsync {
         env,
         inner,
         "VadAsync",
-        mem::PROCESSOR_BYTES,
+        mem::ENHANCER_BYTES,
       ))),
     })
   }
@@ -123,7 +123,8 @@ impl VadAsync {
   ///
   /// Await this method before processing audio. Use {@link Model#getOptimalSampleRate} and
   /// {@link Model#getOptimalBlockSize} for the most frequent prediction updates.
-  /// Initialization allocates memory and runs on a libuv worker thread.
+  /// Initialization allocates memory and runs on a libuv worker thread. See
+  /// {@link Vad#initialize} for the effects of failed and repeated initialization.
   ///
   /// @param sampleRate - Audio sample rate in Hz.
   /// @param blockSize - Number of mono samples per block.
@@ -154,7 +155,7 @@ impl VadAsync {
   /// ```javascript
   /// const audio = await vad.process(block)
   /// ```
-  // See the note on {@link ProcessorAsync#process} for why the buffer type is spelled out.
+  // See the note on {@link EnhancerAsync#process} for why the buffer type is spelled out.
   #[napi(ts_return_type = "Promise<Float32Array<ArrayBuffer>>")]
   pub fn process(&self, audio: Float32Array) -> AsyncTask<VadProcessTask> {
     AsyncTask::new(VadProcessTask {
@@ -194,7 +195,7 @@ impl VadAsync {
 
 pub struct VadWithConfigTask {
   slot: Arc<Mutex<DisposableSlot<aic_sdk::Vad<'static>>>>,
-  config: aic_sdk::ProcessorConfig,
+  config: aic_sdk::AudioConfig,
 }
 
 impl Task for VadWithConfigTask {
@@ -216,7 +217,7 @@ impl Task for VadWithConfigTask {
 
 pub struct VadInitializeTask {
   slot: Arc<Mutex<DisposableSlot<aic_sdk::Vad<'static>>>>,
-  config: aic_sdk::ProcessorConfig,
+  config: aic_sdk::AudioConfig,
 }
 
 impl Task for VadInitializeTask {

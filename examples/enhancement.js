@@ -3,7 +3,7 @@
 // `process` modifies a mono block in place. Use this API in a dedicated worker or
 // batch script. See enhancement-async.js for processing through the libuv thread pool.
 
-const { Model, Processor, ProcessorParameter, getCompatibleModelVersion, getVersion } = require('..')
+const { Model, Enhancer, EnhancerParameter, getCompatibleModelVersion, getVersion } = require('..')
 
 const MODEL_ID = 'quail-vf-2.3-s-16khz'
 const MODEL_DIR = './models'
@@ -33,31 +33,31 @@ async function main() {
   const blockSize = model.getOptimalBlockSize(sampleRate)
   console.log(`Audio format: ${blockSize} samples @ ${sampleRate} Hz`)
 
-  const processor = new Processor(model, licenseKey)
-  processor.initialize(sampleRate, blockSize)
+  const enhancer = new Enhancer(model, licenseKey)
+  enhancer.initialize(sampleRate, blockSize)
 
   // Parameters and state are reached through a context handle, which stays usable while
   // audio is being processed.
-  const context = processor.getContext()
+  const context = enhancer.getContext()
   console.log('Audio delay:', context.getAudioDelay(), 'samples')
 
-  context.setParameter(ProcessorParameter.EnhancementLevel, 0.7)
-  console.log('Enhancement level:', context.getParameter(ProcessorParameter.EnhancementLevel))
+  context.setParameter(EnhancerParameter.EnhancementLevel, 0.7)
+  console.log('Enhancement level:', context.getParameter(EnhancerParameter.EnhancementLevel))
 
   // Generate low-level noise as sample input. Replace this with audio from your source.
   const audio = Float32Array.from({ length: blockSize }, () => (Math.random() - 0.5) * 0.2)
   console.log('Before:', audio.slice(0, 4))
 
   // Enhances in place, so the caller's array holds the result afterwards.
-  processor.process(audio)
+  enhancer.process(audio)
   console.log('After: ', audio.slice(0, 4))
 
   // Clear internal state on a stream discontinuity or seek.
   context.reset()
 
   // Ends the telemetry session now rather than waiting for garbage collection. The
-  // processor cannot process audio afterwards.
-  processor.terminateSession()
+  // enhancer cannot process audio afterwards.
+  enhancer.terminateSession()
   console.log('\nEnhancement example completed successfully')
 }
 

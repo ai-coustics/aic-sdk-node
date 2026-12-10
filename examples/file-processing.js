@@ -1,10 +1,10 @@
-// Enhances a WAV file using one processor per channel and compensates for audio delay.
+// Enhances a WAV file using one enhancer per channel and compensates for audio delay.
 //
 // Usage:
 //   node examples/file-processing.js --input speech.wav [--output enhanced.wav]
 //                                    [--model quail-vf-2.3-s-16khz] [--enhancement 1.0]
 
-const { Model, Processor, ProcessorParameter, getVersion } = require('..')
+const { Model, Enhancer, EnhancerParameter, getVersion } = require('..')
 const { enhancedPath, readWav, writeWav } = require('./audio-file.js')
 
 const MODEL_DIR = './models'
@@ -117,20 +117,20 @@ async function main() {
   // The optimal block size depends on this rate.
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  // Processing is mono, so each channel gets its own processor and its own internal state.
-  const processors = channels.map(() => {
-    const processor = new Processor(model, licenseKey)
-    processor.initialize(sampleRate, blockSize)
+  // Processing is mono, so each channel gets its own enhancer and its own internal state.
+  const enhancers = channels.map(() => {
+    const enhancer = new Enhancer(model, licenseKey)
+    enhancer.initialize(sampleRate, blockSize)
 
-    const context = processor.getContext()
-    context.setParameter(ProcessorParameter.EnhancementLevel, options.enhancement)
+    const context = enhancer.getContext()
+    context.setParameter(EnhancerParameter.EnhancementLevel, options.enhancement)
 
-    return { processor, context }
+    return { enhancer, context }
   })
 
   // Append silence to flush the delayed output, then skip the initial delay samples
   // to align the enhanced file with the input.
-  const delay = processors[0].context.getAudioDelay()
+  const delay = enhancers[0].context.getAudioDelay()
   console.log(`Block size: ${blockSize}, enhancement level: ${options.enhancement}, delay: ${delay} samples`)
 
   // Padded to a whole number of blocks so every call gets exactly `blockSize` samples.
@@ -143,7 +143,7 @@ async function main() {
 
     for (let offset = 0; offset < paddedLength; offset += blockSize) {
       // `subarray` shares the output buffer, so in-place processing writes directly into it.
-      processors[index].processor.process(padded.subarray(offset, offset + blockSize))
+      enhancers[index].enhancer.process(padded.subarray(offset, offset + blockSize))
     }
 
     return padded.subarray(delay, delay + frames)
@@ -157,8 +157,8 @@ async function main() {
   console.log(`\nProcessed in ${elapsed.toFixed(0)} ms (${(audioMs / elapsed).toFixed(1)}x real time)`)
   console.log('Wrote', output)
 
-  for (const { processor } of processors) {
-    processor.terminateSession()
+  for (const { enhancer } of enhancers) {
+    enhancer.terminateSession()
   }
 }
 

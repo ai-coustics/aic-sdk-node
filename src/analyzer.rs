@@ -1,10 +1,10 @@
 use crate::{
   claim_sdk_id,
   disposable_slot::{DisposableSlot, lock},
+  enhancer::audio_config,
   error::{Result, map_err},
   mem,
   model::Model,
-  processor::audio_config,
 };
 
 use napi::{

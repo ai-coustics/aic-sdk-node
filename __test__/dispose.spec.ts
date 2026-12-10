@@ -2,7 +2,7 @@ import { pbkdf2 } from 'node:crypto'
 
 import test from 'ava'
 
-import { Analyzer, Model, Processor, ProcessorAsync, Vad, VadAsync } from '../index.js'
+import { Analyzer, Model, Enhancer, EnhancerAsync, Vad, VadAsync } from '../index.js'
 import { licenseKey, modelPath } from './common.js'
 
 const enhancementModel = () => Model.fromFile(modelPath('enhancement'))
@@ -40,33 +40,33 @@ function spin(ms: number) {
   }
 }
 
-/** An initialized processor at the model's optimal settings, plus that block size. */
-function initializedProcessor() {
+/** An initialized enhancer at the model's optimal settings, plus that block size. */
+function initializedEnhancer() {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  const processor = new Processor(model, licenseKey())
-  processor.initialize(sampleRate, blockSize)
+  const enhancer = new Enhancer(model, licenseKey())
+  enhancer.initialize(sampleRate, blockSize)
 
-  return { processor, sampleRate, blockSize, model }
+  return { enhancer, sampleRate, blockSize, model }
 }
 
-test('sync processor dispose releases memory and rejects later use', (t) => {
-  const { processor, blockSize, model } = initializedProcessor()
-  processor.dispose()
+test('sync enhancer dispose releases memory and rejects later use', (t) => {
+  const { enhancer, blockSize, model } = initializedEnhancer()
+  enhancer.dispose()
 
-  t.throws(() => processor.process(new Float32Array(blockSize)), { message: /disposed/ })
-  t.throws(() => processor.initialize(16000, blockSize), { message: /disposed/ })
-  t.throws(() => processor.getContext(), { message: /disposed/ })
-  t.throws(() => processor.getEnergyVadContext(), { message: /disposed/ })
-  t.throws(() => processor.terminateSession(), { message: /disposed/ })
+  t.throws(() => enhancer.process(new Float32Array(blockSize)), { message: /disposed/ })
+  t.throws(() => enhancer.initialize(16000, blockSize), { message: /disposed/ })
+  t.throws(() => enhancer.getContext(), { message: /disposed/ })
+  t.throws(() => enhancer.getEnergyVadContext(), { message: /disposed/ })
+  t.throws(() => enhancer.terminateSession(), { message: /disposed/ })
 
   // Idempotent: a second dispose() must not throw.
-  processor.dispose()
+  enhancer.dispose()
 
-  // The model stays usable after one of its processors is disposed.
-  const second = new Processor(model, licenseKey())
+  // The model stays usable after one of its enhancers is disposed.
+  const second = new Enhancer(model, licenseKey())
   second.dispose()
   t.pass()
 })
@@ -88,42 +88,42 @@ test('sync vad dispose releases memory and rejects later use', (t) => {
   t.pass()
 })
 
-test('model dispose rejects later use but keeps created processors working', (t) => {
+test('model dispose rejects later use but keeps created enhancers working', (t) => {
   const model = enhancementModel()
-  const { processor, blockSize } = initializedProcessorOn(model)
+  const { enhancer, blockSize } = initializedEnhancerOn(model)
   model.dispose()
 
   t.throws(() => model.getId(), { message: /disposed/ })
   t.throws(() => model.getOptimalSampleRate(), { message: /disposed/ })
 
-  // The SDK reference-counts the weights, so the processor keeps working.
-  processor.process(new Float32Array(blockSize))
+  // The SDK reference-counts the weights, so the enhancer keeps working.
+  enhancer.process(new Float32Array(blockSize))
   t.pass()
 
-  function initializedProcessorOn(model: Model) {
+  function initializedEnhancerOn(model: Model) {
     const sampleRate = model.getOptimalSampleRate()
     const blockSize = model.getOptimalBlockSize(sampleRate)
-    const processor = new Processor(model, licenseKey())
-    processor.initialize(sampleRate, blockSize)
-    return { processor, blockSize }
+    const enhancer = new Enhancer(model, licenseKey())
+    enhancer.initialize(sampleRate, blockSize)
+    return { enhancer, blockSize }
   }
 })
 
-test('async processor dispose rejects later use and is idempotent', async (t) => {
+test('async enhancer dispose rejects later use and is idempotent', async (t) => {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  const processor = new ProcessorAsync(model, licenseKey())
-  await processor.initialize(sampleRate, blockSize)
-  processor.dispose()
+  const enhancer = new EnhancerAsync(model, licenseKey())
+  await enhancer.initialize(sampleRate, blockSize)
+  enhancer.dispose()
 
-  await t.throwsAsync(() => processor.process(new Float32Array(blockSize)), {
+  await t.throwsAsync(() => enhancer.process(new Float32Array(blockSize)), {
     message: /disposed/,
   })
-  await t.throwsAsync(() => processor.getEnergyVadContext(), { message: /disposed/ })
-  await t.throwsAsync(() => processor.terminateSession(), { message: /disposed/ })
-  processor.dispose()
+  await t.throwsAsync(() => enhancer.getEnergyVadContext(), { message: /disposed/ })
+  await t.throwsAsync(() => enhancer.terminateSession(), { message: /disposed/ })
+  enhancer.dispose()
   t.pass()
 })
 
@@ -250,8 +250,8 @@ test('a withConfig handle outlives its original handle being collected', async (
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
   // The constructor's temporary handle may be finalized after `withConfig` resolves.
-  // Its finalizer must preserve the shared processor and its single memory report.
-  const processor = await new ProcessorAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
+  // Its finalizer must preserve the shared enhancer and its single memory report.
+  const enhancer = await new EnhancerAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
 
   // Push V8 towards a GC so the dropped handle's finalizer runs.
   const churn: unknown[] = []
@@ -261,7 +261,7 @@ test('a withConfig handle outlives its original handle being collected', async (
   await new Promise((resolve) => setImmediate(resolve))
 
   const block = new Float32Array(blockSize)
-  await processor.process(block)
-  processor.dispose()
+  await enhancer.process(block)
+  enhancer.dispose()
   t.pass()
 })

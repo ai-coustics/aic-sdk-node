@@ -4,9 +4,9 @@ import {
   Analyzer,
   EnergyVadContext,
   Model,
-  Processor,
-  ProcessorAsync,
-  ProcessorParameter,
+  Enhancer,
+  EnhancerAsync,
+  EnhancerParameter,
   Vad,
   VadAsync,
   VadParameter,
@@ -20,16 +20,16 @@ const enhancementModel = () => Model.fromFile(modelPath('enhancement'))
 const vadModel = () => Model.fromFile(modelPath('vad'))
 const analysisModel = () => Model.fromFile(modelPath('analysis'))
 
-/** An initialized processor at the model's optimal settings, plus that block size. */
-function initializedProcessor() {
+/** An initialized enhancer at the model's optimal settings, plus that block size. */
+function initializedEnhancer() {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  const processor = new Processor(model, licenseKey())
-  processor.initialize(sampleRate, blockSize)
+  const enhancer = new Enhancer(model, licenseKey())
+  enhancer.initialize(sampleRate, blockSize)
 
-  return { processor, blockSize }
+  return { enhancer, blockSize }
 }
 
 test('sdk reports a version', (t) => {
@@ -85,64 +85,64 @@ test('model download resolves to a path without blocking the event loop', async 
   t.true(ticks > 0, 'event loop kept running during the download')
 })
 
-test('processor enhances audio in place', (t) => {
-  const { processor, blockSize } = initializedProcessor()
+test('enhancer enhances audio in place', (t) => {
+  const { enhancer, blockSize } = initializedEnhancer()
 
   // A ramp, not silence, so an in-place write is visible.
   const audio = Float32Array.from({ length: blockSize }, (_, i) => Math.sin(i / 10) * 0.5)
   const original = audio.slice()
 
-  t.notThrows(() => processor.process(audio))
+  t.notThrows(() => enhancer.process(audio))
   t.notDeepEqual(Array.from(audio), Array.from(original), 'process should write into the caller buffer')
 })
 
-test('processor rejects a short block unless variable block size is enabled', (t) => {
-  const { processor, blockSize } = initializedProcessor()
+test('enhancer rejects a short block unless variable block size is enabled', (t) => {
+  const { enhancer, blockSize } = initializedEnhancer()
 
-  processor.process(new Float32Array(blockSize))
-  t.throws(() => processor.process(new Float32Array(20)))
+  enhancer.process(new Float32Array(blockSize))
+  t.throws(() => enhancer.process(new Float32Array(20)))
 })
 
-test('processor accepts a short block when variable block size is enabled', (t) => {
+test('enhancer accepts a short block when variable block size is enabled', (t) => {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  const processor = new Processor(model, licenseKey())
-  processor.initialize(sampleRate, blockSize, true)
+  const enhancer = new Enhancer(model, licenseKey())
+  enhancer.initialize(sampleRate, blockSize, true)
 
-  t.notThrows(() => processor.process(new Float32Array(blockSize)))
-  t.notThrows(() => processor.process(new Float32Array(20)))
+  t.notThrows(() => enhancer.process(new Float32Array(blockSize)))
+  t.notThrows(() => enhancer.process(new Float32Array(20)))
 })
 
-test('processor rejects processing before initialize', (t) => {
-  const processor = new Processor(enhancementModel(), licenseKey())
+test('enhancer rejects processing before initialize', (t) => {
+  const enhancer = new Enhancer(enhancementModel(), licenseKey())
 
-  t.throws(() => processor.process(new Float32Array(160)))
+  t.throws(() => enhancer.process(new Float32Array(160)))
 })
 
-test('processor context round-trips parameters and reports delay', (t) => {
-  const { processor } = initializedProcessor()
-  const context = processor.getContext()
+test('enhancer context round-trips parameters and reports delay', (t) => {
+  const { enhancer } = initializedEnhancer()
+  const context = enhancer.getContext()
 
   // Parameters are stored as f32 in the SDK, and 0.8 is not exactly representable in
   // f32, so the read-back widens to 0.800000011920929. Math.fround applies the same
   // rounding, keeping the assertion exact.
-  context.setParameter(ProcessorParameter.EnhancementLevel, 0.8)
-  t.is(context.getParameter(ProcessorParameter.EnhancementLevel), Math.fround(0.8))
+  context.setParameter(EnhancerParameter.EnhancementLevel, 0.8)
+  t.is(context.getParameter(EnhancerParameter.EnhancementLevel), Math.fround(0.8))
 
-  context.setParameter(ProcessorParameter.Bypass, 1)
-  t.is(context.getParameter(ProcessorParameter.Bypass), 1)
+  context.setParameter(EnhancerParameter.Bypass, 1)
+  t.is(context.getParameter(EnhancerParameter.Bypass), 1)
 
   t.true(context.getAudioDelay() > 0)
   t.is(typeof context.getAudioDelay(), 'number')
   t.notThrows(() => context.reset())
 })
 
-test('processor context rejects an out-of-range parameter', (t) => {
-  const { processor } = initializedProcessor()
+test('enhancer context rejects an out-of-range parameter', (t) => {
+  const { enhancer } = initializedEnhancer()
 
-  t.throws(() => processor.getContext().setParameter(ProcessorParameter.EnhancementLevel, 7))
+  t.throws(() => enhancer.getContext().setParameter(EnhancerParameter.EnhancementLevel, 7))
 })
 
 /** A ramp, not silence, so that processing has a visible effect. */
@@ -150,16 +150,16 @@ function ramp(length: number) {
   return Float32Array.from({ length }, (_, i) => Math.sin(i / 10) * 0.5)
 }
 
-test('async processor enhances audio without touching the caller buffer', async (t) => {
+test('async enhancer enhances audio without touching the caller buffer', async (t) => {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  const processor = await new ProcessorAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
+  const enhancer = await new EnhancerAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
 
   const audio = ramp(blockSize)
   const original = audio.slice()
-  const enhanced = await processor.process(audio)
+  const enhanced = await enhancer.process(audio)
 
   // Unlike the sync class, the input is copied before the work is queued.
   t.deepEqual(Array.from(audio), Array.from(original), 'process must not write into the input')
@@ -167,31 +167,31 @@ test('async processor enhances audio without touching the caller buffer', async 
   t.notDeepEqual(Array.from(enhanced), Array.from(original), 'process should return enhanced samples')
 })
 
-test('async processor matches the sync processor sample for sample', async (t) => {
-  const { processor: syncProcessor, blockSize } = initializedProcessor()
+test('async enhancer matches the sync enhancer sample for sample', async (t) => {
+  const { enhancer: syncEnhancer, blockSize } = initializedEnhancer()
 
   const model = enhancementModel()
-  const asyncProcessor = await new ProcessorAsync(model, licenseKey()).withConfig(
+  const asyncEnhancer = await new EnhancerAsync(model, licenseKey()).withConfig(
     model.getOptimalSampleRate(),
     model.getOptimalBlockSize(model.getOptimalSampleRate()),
   )
 
-  // Compare four blocks from fresh processors with identical input and settings.
+  // Compare four blocks from fresh enhancers with identical input and settings.
   // Async scheduling and buffer copies must preserve output and state transitions.
   for (let block = 0; block < 4; block += 1) {
     const audio = ramp(blockSize)
     const expected = audio.slice()
-    syncProcessor.process(expected)
+    syncEnhancer.process(expected)
 
-    t.deepEqual(Array.from(await asyncProcessor.process(audio)), Array.from(expected), `block ${block} should match`)
+    t.deepEqual(Array.from(await asyncEnhancer.process(audio)), Array.from(expected), `block ${block} should match`)
   }
 })
 
-test('async processor keeps the event loop responsive', async (t) => {
+test('async enhancer keeps the event loop responsive', async (t) => {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
-  const processor = await new ProcessorAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
+  const enhancer = await new EnhancerAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
 
   let ticks = 0
   const ticker = setInterval(() => {
@@ -201,7 +201,7 @@ test('async processor keeps the event loop responsive', async (t) => {
   try {
     let audio = ramp(blockSize)
     for (let block = 0; block < 200; block += 1) {
-      audio = await processor.process(audio)
+      audio = await enhancer.process(audio)
     }
   } finally {
     clearInterval(ticker)
@@ -211,17 +211,17 @@ test('async processor keeps the event loop responsive', async (t) => {
   t.true(ticks > 0, 'event loop kept running during processing')
 })
 
-test('async processors on separate instances can run concurrently', async (t) => {
+test('async enhancers on separate instances can run concurrently', async (t) => {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
 
-  // Use independent processors for concurrency; calls within each stream must be ordered.
-  const processors = await Promise.all(
-    Array.from({ length: 4 }, () => new ProcessorAsync(model, licenseKey()).withConfig(sampleRate, blockSize)),
+  // Use independent enhancers for concurrency; calls within each stream must be ordered.
+  const enhancers = await Promise.all(
+    Array.from({ length: 4 }, () => new EnhancerAsync(model, licenseKey()).withConfig(sampleRate, blockSize)),
   )
 
-  const results = await Promise.all(processors.map((processor) => processor.process(ramp(blockSize))))
+  const results = await Promise.all(enhancers.map((enhancer) => enhancer.process(ramp(blockSize))))
 
   // Every instance holds its own state, so identical input must give identical output.
   for (const result of results) {
@@ -230,28 +230,28 @@ test('async processors on separate instances can run concurrently', async (t) =>
   }
 })
 
-test('async processor rejects instead of throwing', async (t) => {
-  const processor = new ProcessorAsync(enhancementModel(), licenseKey())
+test('async enhancer rejects instead of throwing', async (t) => {
+  const enhancer = new EnhancerAsync(enhancementModel(), licenseKey())
 
   // Errors surface as a rejected promise, not a synchronous throw.
-  await t.throwsAsync(processor.process(new Float32Array(160)), undefined, 'processing before initialize should reject')
+  await t.throwsAsync(enhancer.process(new Float32Array(160)), undefined, 'processing before initialize should reject')
 })
 
-test('async processor context controls a live processor', async (t) => {
+test('async enhancer context controls a live enhancer', async (t) => {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
-  const processor = await new ProcessorAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
+  const enhancer = await new EnhancerAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
 
   // The handle itself is awaited, but its methods are synchronous, so it stays usable
   // from inside an audio callback.
-  const context = await processor.getContext()
-  // f32-backed parameter: see the note in 'processor context round-trips parameters'.
-  context.setParameter(ProcessorParameter.EnhancementLevel, 0.8)
-  t.is(context.getParameter(ProcessorParameter.EnhancementLevel), Math.fround(0.8))
+  const context = await enhancer.getContext()
+  // f32-backed parameter: see the note in 'enhancer context round-trips parameters'.
+  context.setParameter(EnhancerParameter.EnhancementLevel, 0.8)
+  t.is(context.getParameter(EnhancerParameter.EnhancementLevel), Math.fround(0.8))
   t.true(context.getAudioDelay() > 0)
 
-  await processor.process(new Float32Array(blockSize))
+  await enhancer.process(new Float32Array(blockSize))
   t.notThrows(() => context.reset())
 })
 
@@ -309,15 +309,15 @@ test('vad context round-trips parameters', (t) => {
 })
 
 test('energy vad contexts share one detector', (t) => {
-  const processor = new Processor(enhancementModel(), licenseKey())
-  const context = processor.getEnergyVadContext()
-  const other = processor.getEnergyVadContext()
+  const enhancer = new Enhancer(enhancementModel(), licenseKey())
+  const context = enhancer.getEnergyVadContext()
+  const other = enhancer.getEnergyVadContext()
   t.true(context instanceof EnergyVadContext)
 
   context.setParameter(VadParameter.Sensitivity, 7)
   t.is(other.getParameter(VadParameter.Sensitivity), 7)
 
-  // f32-backed parameter: see the note in 'processor context round-trips parameters'.
+  // f32-backed parameter: see the note in 'enhancer context round-trips parameters'.
   context.setParameter(VadParameter.SpeechHoldDuration, 0.08)
   t.true(other.getParameter(VadParameter.SpeechHoldDuration) >= 0)
   context.setParameter(VadParameter.MinimumSpeechDuration, 0.02)
@@ -325,7 +325,7 @@ test('energy vad contexts share one detector', (t) => {
 })
 
 test('energy vad context uses the energy sensitivity range', (t) => {
-  const context = new Processor(enhancementModel(), licenseKey()).getEnergyVadContext()
+  const context = new Enhancer(enhancementModel(), licenseKey()).getEnergyVadContext()
 
   for (const value of [1, 6, 15]) {
     context.setParameter(VadParameter.Sensitivity, value)
@@ -339,14 +339,14 @@ test('energy vad context uses the energy sensitivity range', (t) => {
 })
 
 test('energy vad context reports no speech for silence and matches the audio delay', (t) => {
-  const { processor, blockSize } = initializedProcessor()
-  const context = processor.getEnergyVadContext()
+  const { enhancer, blockSize } = initializedEnhancer()
+  const context = enhancer.getEnergyVadContext()
 
   t.false(context.isSpeechDetected(), 'no speech before processing')
-  t.is(context.getPredictionDelay(), processor.getContext().getAudioDelay())
+  t.is(context.getPredictionDelay(), enhancer.getContext().getAudioDelay())
 
   for (let block = 0; block < 20; block += 1) {
-    processor.process(new Float32Array(blockSize))
+    enhancer.process(new Float32Array(blockSize))
   }
   t.false(context.isSpeechDetected(), 'silence must not be reported as speech')
 
@@ -354,34 +354,34 @@ test('energy vad context reports no speech for silence and matches the audio del
   t.notThrows(() => context.reset())
   t.false(context.isSpeechDetected())
   t.is(context.getParameter(VadParameter.Sensitivity), 7, 'reset retains parameters')
-  t.notThrows(() => processor.getContext().reset())
+  t.notThrows(() => enhancer.getContext().reset())
 })
 
-test('energy vad context outlives its processor', (t) => {
-  const processor = new Processor(enhancementModel(), licenseKey())
-  const context = processor.getEnergyVadContext()
+test('energy vad context outlives its enhancer', (t) => {
+  const enhancer = new Enhancer(enhancementModel(), licenseKey())
+  const context = enhancer.getEnergyVadContext()
   context.setParameter(VadParameter.Sensitivity, 7)
 
-  processor.dispose()
+  enhancer.dispose()
 
   t.notThrows(() => context.reset())
   t.false(context.isSpeechDetected())
   t.is(context.getParameter(VadParameter.Sensitivity), 7)
 })
 
-test('async processor exposes an energy vad context', async (t) => {
+test('async enhancer exposes an energy vad context', async (t) => {
   const model = enhancementModel()
   const sampleRate = model.getOptimalSampleRate()
   const blockSize = model.getOptimalBlockSize(sampleRate)
-  const processor = await new ProcessorAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
+  const enhancer = await new EnhancerAsync(model, licenseKey()).withConfig(sampleRate, blockSize)
 
-  const context = await processor.getEnergyVadContext()
+  const context = await enhancer.getEnergyVadContext()
   t.true(context instanceof EnergyVadContext)
   context.setParameter(VadParameter.Sensitivity, 8)
   t.is(context.getParameter(VadParameter.Sensitivity), 8)
-  t.is(context.getPredictionDelay(), (await processor.getContext()).getAudioDelay())
+  t.is(context.getPredictionDelay(), (await enhancer.getContext()).getAudioDelay())
 
-  await processor.process(new Float32Array(blockSize))
+  await enhancer.process(new Float32Array(blockSize))
   t.false(context.isSpeechDetected(), 'silence must not be reported as speech')
 })
 
@@ -484,20 +484,20 @@ test('audio can be buffered while an analysis is in flight', async (t) => {
   t.is(typeof result.riskScore, 'number')
 })
 
-// Async rejection behavior is covered by the processor test, which processes before
+// Async rejection behavior is covered by the enhancer test, which processes before
 // initialization. No equivalent analyzer failure is assumed here.
 
 test('each class rejects the wrong model type', (t) => {
   const key = licenseKey()
 
   t.throws(() => new Vad(enhancementModel(), key), undefined, 'Vad should reject an enhancement model')
-  t.throws(() => new Processor(vadModel(), key), undefined, 'Processor should reject a VAD model')
+  t.throws(() => new Enhancer(vadModel(), key), undefined, 'Enhancer should reject a VAD model')
   t.throws(() => new Analyzer(enhancementModel(), key), undefined, 'Analyzer should reject an enhancement model')
 
   // The async classes construct synchronously, so a wrong model throws here as well
   // instead of rejecting later.
   t.throws(() => new VadAsync(enhancementModel(), key), undefined, 'VadAsync should reject an enhancement model')
-  t.throws(() => new ProcessorAsync(vadModel(), key), undefined, 'ProcessorAsync should reject a VAD model')
+  t.throws(() => new EnhancerAsync(vadModel(), key), undefined, 'EnhancerAsync should reject a VAD model')
 })
 
 test('loading a missing model file throws', (t) => {
@@ -511,5 +511,17 @@ test('removed pre-rewrite API is absent', async (t) => {
 
   for (const removed of ['analyzerPair', 'Collector', 'OtelConfig', 'FileAnalyzer']) {
     t.is(sdk[removed], undefined, `${removed} should no longer be exported`)
+  }
+})
+
+test('processor classes are only available under their enhancer names', async (t) => {
+  // 0.27.0 renamed them without aliases; the CHANGELOG lists the new names.
+  const sdk = (await import('../index.js')) as Record<string, unknown>
+
+  for (const removed of ['Processor', 'ProcessorAsync', 'ProcessorContext', 'ProcessorParameter']) {
+    t.is(sdk[removed], undefined, `${removed} should no longer be exported`)
+  }
+  for (const renamed of ['Enhancer', 'EnhancerAsync', 'EnhancerContext', 'EnhancerParameter']) {
+    t.not(sdk[renamed], undefined, `${renamed} should be exported`)
   }
 })

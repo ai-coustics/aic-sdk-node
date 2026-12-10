@@ -1,6 +1,6 @@
 // Voice activity detection on the main thread.
 //
-// The VAD runs a dedicated VAD model and is driven independently of any processor.
+// The VAD runs a dedicated VAD model and is driven independently of any enhancer.
 // `process` reads the block and leaves it untouched; predictions are read from the context.
 
 const { Model, Vad, VadParameter, getVersion } = require('..')
@@ -51,7 +51,7 @@ async function main() {
   // Process silence as sample input. Replace this with audio from your source.
   const audio = new Float32Array(blockSize)
   for (let block = 0; block < 10; block += 1) {
-    // Reads the block without modifying it, so the same buffer can go on to a processor.
+    // Reads the block without modifying it, so the same buffer can go on to an enhancer.
     vad.process(audio)
   }
 

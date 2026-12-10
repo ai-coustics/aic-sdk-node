@@ -109,29 +109,29 @@ export declare class Analyzer {
 }
 
 /**
- * Control handle for a {@link Processor}'s energy-based voice activity detector.
+ * Control handle for an {@link Enhancer}'s energy-based voice activity detector.
  *
- * Create one with {@link Processor#getEnergyVadContext} or
- * {@link ProcessorAsync#getEnergyVadContext}.
+ * Create one with {@link Enhancer#getEnergyVadContext} or
+ * {@link EnhancerAsync#getEnergyVadContext}.
  *
  * Detection uses the enhanced signal before output mixing, without running a separate
- * VAD model. Creating a context keeps inference active even when the processor is bypassed
- * or the enhancement level is zero. Inference remains active until the processor is
+ * VAD model. Creating a context keeps inference active even when the enhancer is bypassed
+ * or the enhancement level is zero. Inference remains active until the enhancer is
  * destroyed, even if all its energy VAD contexts are released.
  *
- * All contexts created from one processor share the same detector. Every method may be
+ * All contexts created from one enhancer share the same detector. Every method may be
  * called while audio is being processed.
  *
- * Context and processor have independent lifetimes: the context stays valid after its
- * processor is disposed or garbage-collected, but its prediction no longer updates.
- * Releasing the context does not destroy the processor or disable detection.
+ * Context and enhancer have independent lifetimes: the context stays valid after its
+ * enhancer is disposed or garbage-collected, but its prediction no longer updates.
+ * Releasing the context does not destroy the enhancer or disable detection.
  *
  * ```javascript
- * const processor = new Processor(model, licenseKey)
- * processor.initialize(sampleRate, blockSize)
- * const vadContext = processor.getEnergyVadContext()
+ * const enhancer = new Enhancer(model, licenseKey)
+ * enhancer.initialize(sampleRate, blockSize)
+ * const vadContext = enhancer.getEnergyVadContext()
  * vadContext.setParameter(VadParameter.Sensitivity, 6.0)
- * processor.process(block)
+ * enhancer.process(block)
  * console.log(vadContext.isSpeechDetected())
  * ```
  */
@@ -141,7 +141,7 @@ export declare class EnergyVadContext {
    *
    * This is `false` before processing and after {@link EnergyVadContext#reset}. The
    * decision lags its input by {@link EnergyVadContext#getPredictionDelay} samples, and
-   * stops updating if the backing processor stops being processed.
+   * stops updating if the backing enhancer stops being processed.
    */
   isSpeechDetected(): boolean
   /**
@@ -155,8 +155,8 @@ export declare class EnergyVadContext {
   /**
    * Returns the prediction delay in samples at the configured sample rate.
    *
-   * Includes input buffering, STFT and model processing, and equals the processor's
-   * {@link ProcessorContext#getAudioDelay}. Energy detection adds no audio delay.
+   * Includes input buffering, STFT and model processing, and equals the enhancer's
+   * {@link EnhancerContext#getAudioDelay}. Energy detection adds no audio delay.
    * Speech hold and minimum speech duration also affect decision timing but are not
    * included in this value.
    *
@@ -166,20 +166,279 @@ export declare class EnergyVadContext {
    */
   getPredictionDelay(): number
   /**
-   * Clears the energy VAD state, including the published speech decision.
+   * Clears the published speech detection value immediately and requests a detector
+   * reset before the next energy VAD hop is processed.
    *
-   * Call this when the stream is interrupted or when seeking to prevent predictions
-   * from using previous audio. Parameters are retained and the processor is not reset.
-   * {@link ProcessorContext#reset} also resets the energy VAD.
+   * Reset does not wait for or cancel in-flight processing. The backing enhancer may
+   * still publish predictions from pre-reset audio after reset returns. Ignore results
+   * from that processing call when interrupting or seeking the stream.
+   *
+   * For a clean stream boundary, stop submitting audio, wait for in-flight processing
+   * to finish, reset the backing enhancer, discard any queued output, and then resume.
+   * Resetting only this energy VAD retains its parameters and does not reset the
+   * backing enhancer's model or audio buffers.
    */
   reset(): void
+}
+
+/**
+ * Processes mono audio with an enhancement or bypass model.
+ *
+ * Call {@link Enhancer#initialize} before processing audio. Each enhancer maintains
+ * its own state; create one instance per audio stream. Multiple enhancers can share
+ * the same {@link Model}.
+ *
+ * Use {@link EnhancerAsync} to run processing on Node's libuv thread pool.
+ */
+export declare class Enhancer {
+  /**
+   * Creates a new speech enhancer.
+   *
+   * Construction is synchronous and throws if creation fails. Call
+   * {@link Enhancer#initialize} before processing audio.
+   *
+   * @param model - Enhancement or bypass model. Other model types are rejected.
+   * @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
+   * @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
+   *   the runtime environment.
+   */
+  constructor(model: Model, licenseKey: string, otelConfig?: OtelConfig | undefined | null)
+  /**
+   * Destroys the native enhancer and releases its telemetry session.
+   *
+   * Use this for cleanup at a specific point instead of waiting for garbage collection.
+   * After disposal, all methods except `dispose()` fail. Repeated disposal has no effect.
+   */
+  dispose(): void
+  /**
+   * Configures the enhancer for the given audio format.
+   *
+   * Call this method before processing audio. Use {@link Model#getOptimalSampleRate} and
+   * {@link Model#getOptimalBlockSize} for the lowest delay.
+   * This method allocates memory; avoid calling it from audio processing callbacks.
+   *
+   * If initialization fails, the enhancer is left uninitialized. A successful
+   * initialization must be completed before processing audio again.
+   *
+   * Successful reinitialization clears buffered audio and processing history,
+   * including energy VAD predictions. The configured enhancement settings are retained.
+   *
+   * @param sampleRate - Audio sample rate in Hz.
+   * @param blockSize - Number of mono samples per block.
+   * @param variableBlockSize - Allow blocks shorter than `blockSize`. Defaults to `false`.
+   *   Variable block sizes can add buffering latency. Larger blocks are always rejected.
+   */
+  initialize(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): void
+  /**
+   * Enhances a mono audio block in place.
+   *
+   * Call {@link Enhancer#initialize} first. The block must contain exactly `blockSize`
+   * samples, or at most `blockSize` if `variableBlockSize` is enabled.
+   * If the input uses a SharedArrayBuffer, prevent other workers from accessing it during
+   * this call.
+   */
+  process(audio: Float32Array): void
+  /**
+   * Creates a handle for reading and writing this enhancer's parameters and state.
+   *
+   * Each call returns an independent handle to the same enhancer.
+   */
+  getContext(): EnhancerContext
+  /**
+   * Creates a handle for energy-based speech detection on this enhancer.
+   *
+   * The detector uses the enhanced signal before output mixing and updates as
+   * {@link Enhancer#process} processes audio. It shares the enhancer's enhancement
+   * model and does not run a separate VAD model. All handles created from this enhancer
+   * share the same detector.
+   *
+   * Creating a handle keeps enhancement inference active even when the enhancer is
+   * bypassed or the enhancement level is zero. Inference remains active for the
+   * enhancer's lifetime, even after all energy VAD handles are released.
+   *
+   * The handle stays valid after the enhancer is disposed, but its prediction no longer
+   * updates. This method allocates memory; avoid calling it from audio processing callbacks.
+   */
+  getEnergyVadContext(): EnergyVadContext
+  /**
+   * Terminates the telemetry session associated with this enhancer.
+   *
+   * Once termination is handled, the enhancer can no longer process audio.
+   * The session also ends when the native object is destroyed. Use this method when
+   * termination must be requested at a specific lifecycle event.
+   *
+   * This method may block. Avoid calling it from audio processing callbacks.
+   * If another session is still active, termination can complete asynchronously.
+   */
+  terminateSession(): void
+}
+
+/**
+ * Speech enhancement for use in async applications.
+ *
+ * Initialization, processing and context creation run on Node's libuv thread pool and
+ * return promises. Construction and disposal are synchronous.
+ *
+ * Use {@link Enhancer} when processing should run on the calling thread.
+ *
+ * ### Threading
+ *
+ * Use one instance per stream and await each operation before submitting the next.
+ * Concurrent calls on one instance are not guaranteed to execute in submission order.
+ * Use separate instances to process multiple streams concurrently.
+ *
+ * The libuv pool defaults to four threads and is shared with filesystem, DNS and crypto
+ * work. Set `UV_THREADPOOL_SIZE` before starting Node to change its size.
+ * `AIC_NUM_THREADS` does not apply to these bindings.
+ */
+export declare class EnhancerAsync {
+  /**
+   * Creates a new async speech enhancer.
+   *
+   * Construction is synchronous and throws if creation fails. Await
+   * {@link EnhancerAsync#initialize} or {@link EnhancerAsync#withConfig} before processing audio.
+   *
+   * @param model - Enhancement or bypass model. Other model types are rejected.
+   * @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
+   * @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
+   *   the runtime environment.
+   */
+  constructor(model: Model, licenseKey: string, otelConfig?: OtelConfig | undefined | null)
+  /**
+   * Destroys the native enhancer and releases its telemetry session.
+   *
+   * Use this for cleanup at a specific point instead of waiting for garbage collection.
+   * After disposal, all methods except `dispose()` fail. Repeated disposal has no effect.
+   *
+   * This call blocks the calling thread while a worker holds the instance lock.
+   * Queued work that acquires the lock after disposal rejects its promise.
+   */
+  dispose(): void
+  /**
+   * Initializes the enhancer and returns a promise for a handle to the initialized instance.
+   *
+   * Uses the same configuration as {@link EnhancerAsync#initialize}. The returned handle and
+   * this object share the same native instance; disposing either invalidates both.
+   *
+   * ```javascript
+   * const enhancer = await new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+   * ```
+   */
+  withConfig(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): Promise<EnhancerAsync>
+  /**
+   * Configures the enhancer for the given audio format.
+   *
+   * Await this method before processing audio. Use {@link Model#getOptimalSampleRate} and
+   * {@link Model#getOptimalBlockSize} for the lowest delay.
+   * Initialization allocates memory and runs on a libuv worker thread. See
+   * {@link Enhancer#initialize} for the effects of failed and repeated initialization.
+   *
+   * @param sampleRate - Audio sample rate in Hz.
+   * @param blockSize - Number of mono samples per block.
+   * @param variableBlockSize - Allow blocks shorter than `blockSize`. Defaults to `false`.
+   *   Variable block sizes can add buffering latency. Larger blocks are always rejected.
+   */
+  initialize(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): Promise<void>
+  /**
+   * Enhances a mono audio block and returns a promise for the enhanced samples.
+   *
+   * The input is copied before work is queued and remains unmodified. The promise
+   * resolves to a new `Float32Array` containing the enhanced samples.
+   *
+   * The instance must be initialized first. The block must contain exactly `blockSize`
+   * samples, or at most `blockSize` if `variableBlockSize` is enabled.
+   * Await each call before submitting the next block.
+   *
+   * ```javascript
+   * const enhanced = await enhancer.process(block)
+   * ```
+   */
+  process(audio: Float32Array): Promise<Float32Array<ArrayBuffer>>
+  /**
+   * Returns a promise for an {@link EnhancerContext} to control this enhancer.
+   *
+   * Context creation runs on a worker thread because it may wait for processing to
+   * release the instance lock. The returned context's methods are synchronous and can
+   * be called while audio is being processed.
+   */
+  getContext(): Promise<EnhancerContext>
+  /**
+   * Returns a promise for an {@link EnergyVadContext} for energy-based speech detection.
+   *
+   * Context creation runs on a worker thread because it may wait for processing to
+   * release the instance lock. The returned context's methods are synchronous and can
+   * be called while audio is being processed.
+   *
+   * See {@link Enhancer#getEnergyVadContext} for details.
+   */
+  getEnergyVadContext(): Promise<EnergyVadContext>
+  /**
+   * Terminates the telemetry session associated with this enhancer.
+   *
+   * Once termination is handled, the enhancer can no longer process audio.
+   * The session also ends when the native object is destroyed. Use this method when
+   * termination must be requested at a specific lifecycle event.
+   *
+   * Termination runs on a libuv worker thread because it may block.
+   * If another session is still active, termination can complete asynchronously.
+   */
+  terminateSession(): Promise<void>
+}
+
+/**
+ * Control handle for an {@link Enhancer}.
+ *
+ * Every method may be called while audio is being processed. Handle and enhancer have
+ * independent lifetimes: releasing the handle does not destroy the enhancer, and the
+ * handle stays valid after its enhancer is disposed or garbage-collected, though its
+ * calls then no longer reach a live enhancer.
+ */
+export declare class EnhancerContext {
+  /** Sets an enhancement parameter. Throws if the value is out of range. */
+  setParameter(parameter: EnhancerParameter, value: number): void
+  /** Returns the current value of an enhancement parameter. */
+  getParameter(parameter: EnhancerParameter): number
+  /**
+   * Returns the audio delay in samples at the configured sample rate.
+   *
+   * Covers algorithmic delay plus any buffering from a non-optimal block size. Before
+   * initialization it reports the base delay at the model's optimal settings.
+   */
+  getAudioDelay(): number
+  /**
+   * Requests a reset of internal processing state and buffers before the next processing call.
+   * Any associated energy VAD is also reset when the request is handled.
+   *
+   * Reset does not wait for or cancel an in-flight processing call. That call may still
+   * produce audio and predictions from before the reset. Discard its results when
+   * interrupting or seeking the stream.
+   *
+   * For a clean stream boundary, stop submitting audio, wait for in-flight processing
+   * to finish, reset, discard any queued output, and then resume processing.
+   * The enhancer stays initialized and retains its configured settings.
+   */
+  reset(): void
+  /**
+   * Replaces the bearer token on the running enhancer.
+   *
+   * Use this to refresh a JWT without recreating the instance. Both the original license
+   * key and the new token must be JWTs. If this call fails, the previous token remains active.
+   *
+   * A successful call validates the token's format and applies it immediately. Backend
+   * acceptance is checked later. If the backend rejects the token, the SDK retries with
+   * backoff; processing is eventually disabled if no accepted token arrives in time.
+   * Supply a valid token to recover the session.
+   *
+   * This method allocates memory and takes a mutex. Avoid calling it from audio processing callbacks.
+   */
+  updateBearerToken(token: string): void
 }
 
 /**
  * A loaded ai-coustics model.
  *
  * The same model can be used to create multiple independent instances of a compatible
- * processor, VAD or analyzer. Each instance retains a reference to the model data,
+ * enhancer, VAD or analyzer. Each instance retains a reference to the model data,
  * so the `Model` handle can be disposed or garbage collected first.
  */
 export declare class Model {
@@ -187,7 +446,7 @@ export declare class Model {
    * Loads a model from a `.aicmodel` file.
    *
    * The SDK memory-maps the file. Do not modify or delete it while the model or any
-   * processor, VAD or analyzer created from it is still alive.
+   * enhancer, VAD or analyzer created from it is still alive.
    *
    * Download models with {@link Model.download}. Available model IDs are listed at
    * <https://artifacts.ai-coustics.io>.
@@ -238,259 +497,18 @@ export declare class Model {
 }
 
 /**
- * Processes mono audio with an enhancement or bypass model.
- *
- * Call {@link Processor#initialize} before processing audio. Each processor maintains
- * its own state; create one instance per audio stream. Multiple processors can share
- * the same {@link Model}.
- *
- * Use {@link ProcessorAsync} to run processing on Node's libuv thread pool.
- */
-export declare class Processor {
-  /**
-   * Creates a new speech enhancement processor.
-   *
-   * Construction is synchronous and throws if creation fails. Call
-   * {@link Processor#initialize} before processing audio.
-   *
-   * @param model - Enhancement or bypass model. Other model types are rejected.
-   * @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
-   * @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
-   *   the runtime environment.
-   */
-  constructor(model: Model, licenseKey: string, otelConfig?: OtelConfig | undefined | null)
-  /**
-   * Destroys the native processor and releases its telemetry session.
-   *
-   * Use this for cleanup at a specific point instead of waiting for garbage collection.
-   * After disposal, all methods except `dispose()` fail. Repeated disposal has no effect.
-   */
-  dispose(): void
-  /**
-   * Configures the processor for the given audio format.
-   *
-   * Call this method before processing audio. Use {@link Model#getOptimalSampleRate} and
-   * {@link Model#getOptimalBlockSize} for the lowest delay.
-   * This method allocates memory; avoid calling it from audio processing callbacks.
-   *
-   * @param sampleRate - Audio sample rate in Hz.
-   * @param blockSize - Number of mono samples per block.
-   * @param variableBlockSize - Allow blocks shorter than `blockSize`. Defaults to `false`.
-   *   Variable block sizes can add buffering latency. Larger blocks are always rejected.
-   */
-  initialize(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): void
-  /**
-   * Enhances a mono audio block in place.
-   *
-   * Call {@link Processor#initialize} first. The block must contain exactly `blockSize`
-   * samples, or at most `blockSize` if `variableBlockSize` is enabled.
-   * If the input uses a SharedArrayBuffer, prevent other workers from accessing it during
-   * this call.
-   */
-  process(audio: Float32Array): void
-  /**
-   * Creates a handle for reading and writing this processor's parameters and state.
-   *
-   * Each call returns an independent handle to the same processor.
-   */
-  getContext(): ProcessorContext
-  /**
-   * Creates a handle for energy-based speech detection on this processor.
-   *
-   * The detector uses the enhanced signal before output mixing and updates as
-   * {@link Processor#process} processes audio. It shares the processor's enhancement
-   * model and does not run a separate VAD model. All handles created from this processor
-   * share the same detector.
-   *
-   * Creating a handle keeps enhancement inference active even when the processor is
-   * bypassed or the enhancement level is zero. Inference remains active for the
-   * processor's lifetime, even after all energy VAD handles are released.
-   *
-   * The handle stays valid after the processor is disposed, but its prediction no longer
-   * updates. This method allocates memory; avoid calling it from audio processing callbacks.
-   */
-  getEnergyVadContext(): EnergyVadContext
-  /**
-   * Terminates the telemetry session associated with this processor.
-   *
-   * Once termination is handled, the processor can no longer process audio.
-   * The session also ends when the native object is destroyed. Use this method when
-   * termination must be requested at a specific lifecycle event.
-   *
-   * This method may block. Avoid calling it from audio processing callbacks.
-   * If another session is still active, termination can complete asynchronously.
-   */
-  terminateSession(): void
-}
-
-/**
- * Speech enhancement for use in async applications.
- *
- * Initialization, processing and context creation run on Node's libuv thread pool and
- * return promises. Construction and disposal are synchronous.
- *
- * Use {@link Processor} when processing should run on the calling thread.
- *
- * ### Threading
- *
- * Use one instance per stream and await each operation before submitting the next.
- * Concurrent calls on one instance are not guaranteed to execute in submission order.
- * Use separate instances to process multiple streams concurrently.
- *
- * The libuv pool defaults to four threads and is shared with filesystem, DNS and crypto
- * work. Set `UV_THREADPOOL_SIZE` before starting Node to change its size.
- * `AIC_NUM_THREADS` does not apply to these bindings.
- */
-export declare class ProcessorAsync {
-  /**
-   * Creates a new async speech enhancement processor.
-   *
-   * Construction is synchronous and throws if creation fails. Await
-   * {@link ProcessorAsync#initialize} or {@link ProcessorAsync#withConfig} before processing audio.
-   *
-   * @param model - Enhancement or bypass model. Other model types are rejected.
-   * @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
-   * @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
-   *   the runtime environment.
-   */
-  constructor(model: Model, licenseKey: string, otelConfig?: OtelConfig | undefined | null)
-  /**
-   * Destroys the native processor and releases its telemetry session.
-   *
-   * Use this for cleanup at a specific point instead of waiting for garbage collection.
-   * After disposal, all methods except `dispose()` fail. Repeated disposal has no effect.
-   *
-   * This call blocks the calling thread while a worker holds the instance lock.
-   * Queued work that acquires the lock after disposal rejects its promise.
-   */
-  dispose(): void
-  /**
-   * Initializes the processor and returns a promise for a handle to the initialized instance.
-   *
-   * Uses the same configuration as {@link ProcessorAsync#initialize}. The returned handle and
-   * this object share the same native instance; disposing either invalidates both.
-   *
-   * ```javascript
-   * const processor = await new ProcessorAsync(model, licenseKey).withConfig(sampleRate, blockSize)
-   * ```
-   */
-  withConfig(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): Promise<ProcessorAsync>
-  /**
-   * Configures the processor for the given audio format.
-   *
-   * Await this method before processing audio. Use {@link Model#getOptimalSampleRate} and
-   * {@link Model#getOptimalBlockSize} for the lowest delay.
-   * Initialization allocates memory and runs on a libuv worker thread.
-   *
-   * @param sampleRate - Audio sample rate in Hz.
-   * @param blockSize - Number of mono samples per block.
-   * @param variableBlockSize - Allow blocks shorter than `blockSize`. Defaults to `false`.
-   *   Variable block sizes can add buffering latency. Larger blocks are always rejected.
-   */
-  initialize(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): Promise<void>
-  /**
-   * Enhances a mono audio block and returns a promise for the enhanced samples.
-   *
-   * The input is copied before work is queued and remains unmodified. The promise
-   * resolves to a new `Float32Array` containing the enhanced samples.
-   *
-   * The instance must be initialized first. The block must contain exactly `blockSize`
-   * samples, or at most `blockSize` if `variableBlockSize` is enabled.
-   * Await each call before submitting the next block.
-   *
-   * ```javascript
-   * const enhanced = await processor.process(block)
-   * ```
-   */
-  process(audio: Float32Array): Promise<Float32Array<ArrayBuffer>>
-  /**
-   * Returns a promise for a {@link ProcessorContext} to control this processor.
-   *
-   * Context creation runs on a worker thread because it may wait for processing to
-   * release the instance lock. The returned context's methods are synchronous and can
-   * be called while audio is being processed.
-   */
-  getContext(): Promise<ProcessorContext>
-  /**
-   * Returns a promise for an {@link EnergyVadContext} for energy-based speech detection.
-   *
-   * Context creation runs on a worker thread because it may wait for processing to
-   * release the instance lock. The returned context's methods are synchronous and can
-   * be called while audio is being processed.
-   *
-   * See {@link Processor#getEnergyVadContext} for details.
-   */
-  getEnergyVadContext(): Promise<EnergyVadContext>
-  /**
-   * Terminates the telemetry session associated with this processor.
-   *
-   * Once termination is handled, the processor can no longer process audio.
-   * The session also ends when the native object is destroyed. Use this method when
-   * termination must be requested at a specific lifecycle event.
-   *
-   * Termination runs on a libuv worker thread because it may block.
-   * If another session is still active, termination can complete asynchronously.
-   */
-  terminateSession(): Promise<void>
-}
-
-/**
- * Control handle for a {@link Processor}.
- *
- * Every method may be called while audio is being processed. Handle and processor have
- * independent lifetimes: releasing the handle does not destroy the processor, and the
- * handle stays valid after its processor is disposed or garbage-collected, though its
- * calls then no longer reach a live processor.
- */
-export declare class ProcessorContext {
-  /** Sets an enhancement parameter. Throws if the value is out of range. */
-  setParameter(parameter: ProcessorParameter, value: number): void
-  /** Returns the current value of an enhancement parameter. */
-  getParameter(parameter: ProcessorParameter): number
-  /**
-   * Returns the audio delay in samples at the configured sample rate.
-   *
-   * Covers algorithmic delay plus any buffering from a non-optimal block size. Before
-   * initialization it reports the base delay at the model's optimal settings.
-   */
-  getAudioDelay(): number
-  /**
-   * Clears internal state and buffers while preserving the configured audio settings.
-   * Any energy VAD of this processor is also reset.
-   *
-   * Call this when the stream is interrupted or when seeking to prevent previous audio
-   * from affecting the output.
-   */
-  reset(): void
-  /**
-   * Replaces the bearer token on the running processor.
-   *
-   * Use this to refresh a JWT without recreating the instance. Both the original license
-   * key and the new token must be JWTs. If this call fails, the previous token remains active.
-   *
-   * A successful call validates the token's format and applies it immediately. Backend
-   * acceptance is checked later. If the backend rejects the token, the SDK retries with
-   * backoff; processing is eventually disabled if no accepted token arrives in time.
-   * Supply a valid token to recover the session.
-   *
-   * This method allocates memory and takes a mutex. Avoid calling it from audio processing callbacks.
-   */
-  updateBearerToken(token: string): void
-}
-
-/**
  * Detects speech using a dedicated VAD model.
  *
  * Enhancement models provide energy-based detection through
- * {@link Processor#getEnergyVadContext} instead.
+ * {@link Enhancer#getEnergyVadContext} instead.
  *
  * Call {@link Vad#initialize}, then pass mono audio to {@link Vad#process}.
  * Processing leaves the audio unmodified and updates the prediction, which can be read
  * through a {@link VadContext}.
  *
  * When using enhancement and detection together, pass the original input to the VAD
- * before calling {@link Processor#process}. Enhanced audio changes the signal seen by
- * the VAD and adds the processor's audio delay to the prediction delay.
+ * before calling {@link Enhancer#process}. Enhanced audio changes the signal seen by
+ * the VAD and adds the enhancer's audio delay to the prediction delay.
  */
 export declare class Vad {
   /**
@@ -500,7 +518,7 @@ export declare class Vad {
    * {@link Vad#initialize} before processing audio.
    *
    * @param model - Dedicated VAD model. Other model types are rejected; for an enhancement
-   *   model, use {@link Processor#getEnergyVadContext}.
+   *   model, use {@link Enhancer#getEnergyVadContext}.
    * @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
    * @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
    *   the runtime environment.
@@ -519,6 +537,12 @@ export declare class Vad {
    * Call this method before processing audio. Use {@link Model#getOptimalSampleRate} and
    * {@link Model#getOptimalBlockSize} for the most frequent prediction updates.
    * This method allocates memory; avoid calling it from audio processing callbacks.
+   *
+   * If initialization fails, the VAD is left uninitialized. A successful
+   * initialization must be completed before processing audio again.
+   *
+   * Successful reinitialization clears the audio buffers, model state, and published predictions.
+   * The configured VAD parameters are retained.
    *
    * @param sampleRate - Audio sample rate in Hz.
    * @param blockSize - Number of mono samples per block.
@@ -579,7 +603,7 @@ export declare class VadAsync {
    * {@link VadAsync#initialize} or {@link VadAsync#withConfig} before processing audio.
    *
    * @param model - Dedicated VAD model. Other model types are rejected; for an enhancement
-   *   model, use {@link ProcessorAsync#getEnergyVadContext}.
+   *   model, use {@link EnhancerAsync#getEnergyVadContext}.
    * @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
    * @param otelConfig - Optional telemetry configuration. When omitted, telemetry follows
    *   the runtime environment.
@@ -611,7 +635,8 @@ export declare class VadAsync {
    *
    * Await this method before processing audio. Use {@link Model#getOptimalSampleRate} and
    * {@link Model#getOptimalBlockSize} for the most frequent prediction updates.
-   * Initialization allocates memory and runs on a libuv worker thread.
+   * Initialization allocates memory and runs on a libuv worker thread. See
+   * {@link Vad#initialize} for the effects of failed and repeated initialization.
    *
    * @param sampleRate - Audio sample rate in Hz.
    * @param blockSize - Number of mono samples per block.
@@ -689,14 +714,20 @@ export declare class VadContext {
    * `delaySamples * 1000 / sampleRate`.
    *
    * Use this delay to align speech decisions with the input audio. It is independent of
-   * a processor's audio delay; VAD processing does not delay or modify the audio.
+   * an enhancer's audio delay; VAD processing does not delay or modify the audio.
    */
   getPredictionDelay(): number
   /**
-   * Clears internal state and buffers, including the published speech decision and probability.
+   * Clears published predictions immediately and requests a stream, model, and
+   * VAD reset before the next processing call.
    *
-   * Call this when the stream is interrupted or when seeking to prevent predictions
-   * from using previous audio. The VAD remains initialized with its configured settings.
+   * Reset does not wait for or cancel an in-flight processing call. That call may
+   * publish pre-reset predictions after reset returns. Ignore those predictions until
+   * a subsequent processing call has handled the reset and completed.
+   *
+   * For a clean stream boundary when interrupting or seeking, stop submitting audio,
+   * wait for in-flight processing to finish, reset, and then resume processing.
+   * The VAD stays initialized and retains its configured settings.
    */
   reset(): void
   /**
@@ -717,7 +748,7 @@ export declare class VadContext {
 
 /**
  * Overrides the telemetry wrapper ID. Internal only, for ai-coustics wrappers embedding
- * this package (e.g. the LiveKit plugin): call before constructing any `Processor`, `Vad`
+ * this package (e.g. the LiveKit plugin): call before constructing any `Enhancer`, `Vad`
  * or `Analyzer`, whose constructors otherwise claim the ID for this SDK. The ID can only
  * be set once per process; later writes are silently discarded.
  */
@@ -752,33 +783,8 @@ export interface AnalysisResult {
   packetLoss: number
 }
 
-/** Returns the model file format version supported by this SDK. */
-export declare function getCompatibleModelVersion(): number
-
-/**
- * Returns the version of the underlying native SDK.
- *
- * This may differ from the Node.js package version.
- */
-export declare function getVersion(): string
-
-/**
- * OpenTelemetry configuration for a processor or VAD instance.
- *
- * Overrides the SDK's environment-based telemetry settings, such as
- * `AIC_SDK_OTEL_ENABLE`, for the instance receiving this configuration.
- */
-export interface OtelConfig {
-  /** Whether to export telemetry. */
-  enable: boolean
-  /** Session ID to report. A random one is generated when omitted. */
-  sessionId?: string
-  /** Metric export interval in milliseconds. Omit or pass 0 for the SDK default of 60000. */
-  exportIntervalMs?: number
-}
-
 /** Configurable speech enhancement parameters. Values can be changed during processing. */
-export declare const enum ProcessorParameter {
+export declare const enum EnhancerParameter {
   /**
    * Bypasses enhancement while preserving the processing delay.
    *
@@ -798,6 +804,31 @@ export declare const enum ProcessorParameter {
    * Range: 0.0 to 1.0.
    */
   EnhancementLevel = 1,
+}
+
+/** Returns the model file format version supported by this SDK. */
+export declare function getCompatibleModelVersion(): number
+
+/**
+ * Returns the version of the underlying native SDK.
+ *
+ * This may differ from the Node.js package version.
+ */
+export declare function getVersion(): string
+
+/**
+ * OpenTelemetry configuration for an enhancer or VAD instance.
+ *
+ * Overrides the SDK's environment-based telemetry settings, such as
+ * `AIC_SDK_OTEL_ENABLE`, for the instance receiving this configuration.
+ */
+export interface OtelConfig {
+  /** Whether to export telemetry. */
+  enable: boolean
+  /** Session ID to report. A random one is generated when omitted. */
+  sessionId?: string
+  /** Metric export interval in milliseconds. Omit or pass 0 for the SDK default of 60000. */
+  exportIntervalMs?: number
 }
 
 /** Configurable voice activity detection parameters. Values can be changed during processing. */
@@ -838,4 +869,676 @@ export declare const enum VadParameter {
    * Range: 0.0 to 1.0 seconds. Default: model-specific.
    */
   MinimumSpeechDuration = 2,
+}
+
+export declare namespace experimental {
+  /**
+   * Enhances many streams of audio at once.
+   *
+   * The enhancer aggregates the audio submitted by its associated streams, constructs a batch with them,
+   * and runs it through the model. This is more efficient than running an `Enhancer` for each stream separately.
+   *
+   * The compute scales with the size of the batch. With an empty batch, the enhancer does not run the model at all.
+   * Processing larger batches is generally more efficient than processing several smaller ones.
+   *
+   * Audio configuration can be set separately for each stream.
+   * Each stream submits one audio block at a time. The maximum length of that audio block is
+   * determined by `maxBlockDuration`.
+   *
+   * The enhancer pre-allocates enough memory for `maxStreams` streams to run blocks of
+   * `maxBlockDuration` each.
+   *
+   * The requested maximum duration is rounded up to whole model hops.
+   * Use `maxBlockDuration` to query the effective limit,
+   * which may be greater than the value supplied at creation.
+   *
+   * The same `Model` instance may be passed to the constructor more than once:
+   * each call creates an independent enhancer that shares the underlying model
+   * data internally.
+   *
+   * Streams are created with `createStream()`, up to `maxStreams` at a time,
+   * each with its own audio configuration. Each block of audio is submitted to
+   * its stream with `BatchEnhancerStream.processAsync()`, which returns a promise
+   * of the enhanced block.
+   *
+   * On construction, the enhancer spawns a task which runs the batch
+   * periodically in the background. The enhanced output of each stream is
+   * only ready once the batch it was submitted to has finished running. Tuning
+   * the configuration is important to optimise the throughput and compute time
+   * of each use case. More details are given below.
+   *
+   * CPU backend:
+   *
+   * Inference runs single-threaded on the CPU. Multiple batch enhancers can be created to batch process
+   * audio in different threads/cores, or to switch between different enhancement models at runtime.
+   *
+   * It is best to keep the block size similar across streams,
+   * as the enhancer breaks the batch into smaller batches sharing the same block size, which is less efficient
+   * than processing a single batch with uniform block size.
+   *
+   * CUDA backend:
+   *
+   * Inference runs using CUDA kernels on an NVIDIA GPU.
+   * Multiple batch enhancers can be created to switch between different enhancement models at runtime.
+   *
+   * It is best to keep the block size similar across streams,
+   * as the enhancer builds a single batch by padding shorter blocks with silence to match the longest block, which
+   * wastes compute and memory bandwidth.
+   *
+   * Device memory is allocated and initialized in the constructor.
+   * See `Backend.Cuda` for runtime requirements and device selection.
+   *
+   * Choosing the batch timeout:
+   *
+   * `batchTimeout` trades latency against throughput. The optimal value depends on the
+   * synchronization of the audio streams.
+   *
+   * In an application where streams are synchronized, ideally, all streams would submit their
+   * audio blocks exactly at the same cadence. That would allow the enhancer to batch process all
+   * audio blocks without waiting for any single stream. In reality, streams tend to submit their
+   * audio blocks at different times. By default, the enhancer waits for all streams to submit
+   * their audio in order to run efficiently, and often it will be held back by late streams. The
+   * timeout limits how long the enhancer waits for those streams. It then runs a partial batch
+   * with the audio blocks that have been submitted. It is best to set the timeout a little above
+   * the spread between the streams. For a sufficiently large timeout, batches will tend to be full.
+   *
+   * In an application where streams are not synchronized, a timeout becomes necessary to prevent
+   * the enhancer waiting too long for a full batch. A shorter timeout reduces latency, but the batches are less full.
+   * A longer timeout adds time between the runs, but gives fewer, fuller batches, which increases throughput.
+   *
+   * An initialized stream that stops submitting, such as a paused one, prevents batches from
+   * being scheduled early because that stream will never submit. Paused streams should either be
+   * disposed or submit silence to unblock the batch.
+   *
+   * ```javascript
+   * const { BatchEnhancer } = require('@ai-coustics/aic-sdk').experimental
+   *
+   * const enhancer = new BatchEnhancer(model, licenseKey, 8, 0.032, 0.005)
+   * try {
+   *   const stream = enhancer.createStream(model.getOptimalSampleRate(), 512)
+   *   try {
+   *     const enhanced = await stream.processAsync(audio)
+   *   } finally {
+   *     stream.dispose()
+   *   }
+   * } finally {
+   *   enhancer.dispose()
+   * }
+   * ```
+   */
+  export class BatchEnhancer {
+    /**
+     * Creates an enhancer and starts running batches in the background.
+     *
+     * @param model - Model instance to process. Must be an enhancement or bypass model.
+     * @param licenseKey - License key for the ai-coustics SDK.
+     * @param maxStreams - Maximum number of streams that can be batched with this enhancer. Must be positive.
+     * @param maxBlockDuration - Maximum length of a stream's audio block in seconds. Must be positive and finite.
+     *   It is rounded up to whole model hops.
+     * @param batchTimeout - Batching timeout in seconds, measured from when the previous
+     *   batch was scheduled. Must be positive and finite. Running batches and
+     *   worker scheduling can delay the next batch beyond this interval.
+     *   See "Choosing the batch timeout".
+     * @param backend - Where to run the model. Defaults to `Backend.Cpu`.
+     * @param otelConfig - Currently ignored.
+     * @throws If a duration is not positive and finite.
+     * @throws If `maxStreams` is zero.
+     * @throws If the license key format is incorrect.
+     * @throws If the license version is not compatible with the SDK version.
+     * @throws If the license key has expired.
+     * @throws If the model is not an enhancement or bypass model.
+     * @throws If the native library has no support for `backend`.
+     * @throws If `backend` is `Backend.Cuda` and no GPU, CUDA driver, cuBLAS or cuDNN is
+     *   available. `CUDA_VISIBLE_DEVICES` must not be empty.
+     * @throws If the enhancer does not fit into GPU memory. Reducing `maxStreams` or
+     *   `maxBlockDuration` reduces the memory it needs.
+     * @throws If an internal SDK error occurred.
+     */
+    constructor(model: Model, licenseKey: string, maxStreams: number, maxBlockDuration: number, batchTimeout: number, backend?: experimental.Backend | undefined | null, otelConfig?: OtelConfig | undefined | null)
+    /**
+     * The longest block a stream can submit, in seconds, after rounding up
+     * to whole model hops.
+     */
+    get maxBlockDuration(): number
+    /**
+     * Batching timeout in seconds, measured from when the previous batch was scheduled.
+     *
+     * Running batches and worker scheduling can delay the next batch beyond this interval.
+     * See "Choosing the batch timeout".
+     */
+    get batchTimeout(): number
+    /**
+     * Creates a stream, which can be used to process blocks of audio. It
+     * counts toward the enhancer's `maxStreams` until it is disposed.
+     *
+     * If `sampleRate` and `blockSize` are provided, the stream is initialized with
+     * them. Otherwise, `BatchEnhancerStream.initialize()` must be called before audio
+     * is processed.
+     *
+     * The stream keeps the enhancer from being garbage-collected.
+     *
+     * @param sampleRate - Optional audio sample rate in Hz.
+     * @param blockSize - Optional number of mono samples per block. Blocks must not be longer
+     *   than `maxBlockDuration`, which is rounded up to whole model hops.
+     * @param variableBlockSize - Allow blocks shorter than `blockSize`. Defaults to `false`.
+     * @throws If only one of `sampleRate` and `blockSize` is provided, or `variableBlockSize`
+     *   is provided without them.
+     * @throws If the enhancer already has `maxStreams` streams.
+     * @throws If the audio configuration is unsupported.
+     * @throws If the enhancer is disposed.
+     */
+    createStream(sampleRate?: number | undefined | null, blockSize?: number | undefined | null, variableBlockSize?: boolean | undefined | null): BatchEnhancerStream
+    /**
+     * Replaces the bearer token on a running enhancer.
+     *
+     * Use this when your license key is a JWT and needs to be refreshed
+     * before it expires. Calling this with a renewed token lets you stay authenticated
+     * without tearing down and recreating the enhancer: audio processing continues
+     * uninterrupted, the enhancer stays valid, and the new token is used for all
+     * subsequent authentication against the ai-coustics backend.
+     *
+     * In-place updates are only supported when both the originally configured key and the
+     * new token are JWTs. Other license types cannot be swapped in this way.
+     *
+     * On any error the call is a no-op: the previously active token stays in use and
+     * the telemetry session is unaffected (no backoff, no interruption to processing).
+     *
+     * On success the swap is applied immediately and is **not** gated on backend
+     * acceptance. The token is validated locally for format only; if the backend later
+     * rejects it (e.g. expired or revoked), the SDK retries it under backoff rather than
+     * rolling back to the prior token, and audio processing is eventually disabled if no
+     * accepted token arrives in time. Supplying a known-good token via this call during
+     * that window recovers the session.
+     *
+     * @param token - The new JWT to install.
+     * @throws If either the original or new token is not a JWT.
+     * @throws If the token could not be parsed, or contains null bytes.
+     * @throws If the enhancer is disposed.
+     *
+     * Warning: This method is not real-time safe. It locks a mutex and allocates memory.
+     * Avoid calling it from audio threads.
+     */
+    updateBearerToken(token: string): void
+    /**
+     * Stops the enhancer and releases its memory, including GPU memory.
+     *
+     * Further audio submissions by associated streams are rejected.
+     *
+     * Queued blocks are completed with an error. The corresponding processAsync()
+     * promise rejects without returning audio.
+     *
+     * An in-flight model run discards its results if it observes termination before
+     * making them available. In that case, the corresponding promises reject when the
+     * run finishes. Otherwise, enhanced output can still become available. Results
+     * already available before termination remain available to pending promises.
+     *
+     * This method waits for the background batch task to finish, including any in-flight
+     * model run. Does nothing if the enhancer is already disposed. After disposal, all
+     * methods except `dispose()` and the getters throw.
+     *
+     * The enhancer should be disposed before the program exits.
+     */
+    dispose(): void
+  }
+  /**
+   * Enhances one audio stream of a `BatchEnhancer`.
+   *
+   * It is created with `BatchEnhancer.createStream()`. It works like an
+   * `Enhancer` with its own audio configuration and parameters, except that
+   * `processAsync()` returns a promise that waits for the enhancer to run the model
+   * on the blocks that the streams submitted to the batch, so one event loop can
+   * drive many streams.
+   *
+   * Calls to `initialize()` and `processAsync()` must not overlap: calling one of
+   * them while the promise of a `processAsync()` call has not settled yet throws or
+   * rejects.
+   *
+   * Change parameter values via the `BatchEnhancerStreamContext`.
+   * `getContext()` is also safe to call at any time.
+   */
+  export class BatchEnhancerStream {
+    /**
+     * Configures the stream for a specific audio format.
+     *
+     * For the lowest delay use the sample rate and block size returned by
+     * `Model.getOptimalSampleRate()` and `Model.getOptimalBlockSize()`.
+     *
+     * Discards all processing state. The configured stream parameters are retained.
+     *
+     * If initialization fails, the stream is left uninitialized.
+     *
+     * @param sampleRate - Audio sample rate in Hz.
+     * @param blockSize - Number of mono samples per block. Blocks must not be longer than
+     *   `BatchEnhancer.maxBlockDuration`, which is rounded up to whole model hops.
+     * @param variableBlockSize - Allow blocks shorter than `blockSize`. Defaults to `false`.
+     * @throws If the audio configuration is unsupported.
+     * @throws If the promise of a `processAsync()` call has not settled yet.
+     * @throws If the stream is disposed.
+     */
+    initialize(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): void
+    /**
+     * Enhances a mono audio block and returns a promise for the enhanced block.
+     *
+     * The input is copied before submission and remains unmodified; it can be reused as soon
+     * as this method returns. The promise resolves to a new `Float32Array` of the same
+     * length, once the enhancer has run the model on this block together with the blocks
+     * that the other streams submitted to the batch. Blocks that do not complete a model hop
+     * can be ready immediately.
+     *
+     * The block must contain exactly `blockSize` samples, or at most `blockSize` if
+     * `variableBlockSize` is enabled. Await each call before submitting the next block.
+     *
+     * The promise rejects if the stream has not been initialized, the block size does not
+     * match the configuration, authorization or usage reporting fails, the model failed (the
+     * enhancer cannot be used anymore), a previous `processAsync()` promise of this stream
+     * has not settled yet, or the stream or its enhancer is disposed before the block is
+     * enhanced.
+     *
+     * ```javascript
+     * const enhanced = await stream.processAsync(block)
+     * ```
+     * Enhances a mono float32 audio block and returns a promise of the enhanced block,
+     * so one event loop can drive many streams.
+     *
+     * The input is copied and left unchanged. The promise resolves to a new
+     * `Float32Array` with the same length, or rejects without returning an audio block.
+     *
+     * Do not modify the input array from another thread while this method is
+     * copying it. Once processAsync() returns, the input can be modified or reused
+     * without waiting for the promise. Waiting for the result does not block the
+     * event loop.
+     *
+     * The promise resolves once the enhancer has run the model on the block, together
+     * with the blocks that the other streams submitted to the batch.
+     *
+     * Blocks that do not complete a model hop can be ready immediately.
+     *
+     * The block length must match `blockSize` from initialization, or if
+     * `variableBlockSize` was enabled, must be less than or equal to `blockSize`.
+     *
+     * The promise rejects:
+     * - If the stream has not been initialized.
+     * - If the block size does not match the configuration.
+     * - If authorization or usage reporting fails, or the enhancer is disposed.
+     * - If the model failed. The enhancer cannot be used anymore.
+     * - If the promise of an earlier `processAsync()` call has not settled yet.
+     * - If the stream is disposed, also if that happens before the promise settles.
+     */
+    processAsync(audio: Float32Array): Promise<Float32Array<ArrayBuffer>>
+    /**
+     * Returns a control handle for this stream.
+     *
+     * It can be called at any time. The handle remains valid after the stream is disposed.
+     */
+    getContext(): BatchEnhancerStreamContext
+    /**
+     * Releases the stream, so the enhancer can create another one. Does
+     * nothing if it is already disposed.
+     *
+     * If the promise of a `processAsync()` call has not settled yet, that promise
+     * rejects. After disposal, all methods except `dispose()` and `getContext()` throw.
+     */
+    dispose(): void
+  }
+  /**
+   * Control handle for a `BatchEnhancerStream`.
+   *
+   * Create one with `BatchEnhancerStream.getContext()`. All contexts created
+   * from a stream share its state, and remain valid after the stream is disposed.
+   */
+  export class BatchEnhancerStreamContext {
+    /**
+     * Modifies an enhancement parameter.
+     *
+     * All parameters can be changed during audio processing.
+     *
+     * The parameter change applies from the next submission on. For already
+     * submitted blocks, the previous parameter value is used.
+     *
+     * @param parameter - Parameter to modify.
+     * @param value - New parameter value. See parameter documentation for ranges.
+     * @throws If the parameter value is out of range.
+     *
+     * ```javascript
+     * streamContext.setParameter(EnhancerParameter.EnhancementLevel, 0.8)
+     * ```
+     */
+    setParameter(parameter: EnhancerParameter, value: number): void
+    /**
+     * Retrieves the current value of a parameter.
+     *
+     * @param parameter - Parameter to query.
+     * @returns The current parameter value.
+     *
+     * ```javascript
+     * const level = streamContext.getParameter(EnhancerParameter.EnhancementLevel)
+     * console.log(`Current enhancement level: ${level}`)
+     * ```
+     */
+    getParameter(parameter: EnhancerParameter): number
+    /**
+     * Returns the delay applied to the audio, in samples, for the current
+     * audio configuration.
+     *
+     * This value includes algorithmic processing delay and internal audio
+     * buffering. The audio enhanced by `processAsync()` is this many samples
+     * behind its input. It does not include execution time or time spent waiting
+     * for the batch to run. Use this value to synchronize enhanced audio with other
+     * streams or to implement delay compensation in the application.
+     *
+     * Delay behavior:
+     * - Before initialization: Returns the base processing delay using
+     *   the stream's optimal block size at its native sample rate
+     * - After initialization: Returns the actual delay for the configured
+     *   audio format, including any additional buffering introduced by a
+     *   non-optimal block size
+     *
+     * Important: After initialization, the delay value is expressed in samples at the
+     * sample rate configured during `initialize()`. To convert to time
+     * units: `delayMs = (delaySamples * 1000) / sampleRate`
+     *
+     * Note: Using a block size different from the optimal value returned by
+     * `Model.getOptimalBlockSize()` will increase the delay beyond the
+     * stream's base latency.
+     *
+     * @returns The delay in samples.
+     */
+    getAudioDelay(): number
+    /**
+     * Requests a reset of internal processing state and buffers before the next processing call.
+     *
+     * The reset applies at the next submission, after any in-flight processing call
+     * has completed.
+     *
+     * Reset does not cancel a submitted block. Await its result and discard
+     * it when interrupting or seeking the stream. Discard queued output before resuming.
+     *
+     * For a clean stream boundary, stop submitting audio, wait for in-flight processing
+     * to finish, reset, discard any queued output, and then resume processing.
+     * The stream stays initialized and retains its configured settings.
+     */
+    reset(): void
+  }
+  /**
+   * Handover detector backed by a handover model.
+   *
+   * Feed mono audio to process() and read predictions through getContext(). The audio is not
+   * modified; processing only updates the detector's prediction.
+   *
+   * ```javascript
+   * const { HandoverDetector } = require('@ai-coustics/aic-sdk').experimental
+   *
+   * const model = Model.fromFile('/path/to/handover_detector_model.aicmodel')
+   * const sampleRate = model.getOptimalSampleRate()
+   * const blockSize = model.getOptimalBlockSize(sampleRate)
+   * const handoverDetector = new HandoverDetector(model, licenseKey)
+   * handoverDetector.initialize(sampleRate, blockSize)
+   * const handoverDetectorContext = handoverDetector.getContext()
+   * const audio = new Float32Array(blockSize)
+   * handoverDetector.process(audio)
+   * console.log(handoverDetectorContext.isHandoverDetected())
+   * ```
+   */
+  export class HandoverDetector {
+    /**
+     * Creates a handover detector.
+     *
+     * The model must be a handover model, such as handover-1.0-s-16khz.
+     * Other model types throw an error.
+     *
+     * Call initialize() before processing audio.
+     *
+     * @param model - A loaded handover model
+     * @param licenseKey - License key for the ai-coustics SDK
+     * @param otelConfig - Optional per-instance OpenTelemetry configuration
+     */
+    constructor(model: Model, licenseKey: string, otelConfig?: OtelConfig | undefined | null)
+    /**
+     * Destroys the native handover detector and releases its telemetry session.
+     *
+     * Use this for cleanup at a specific point instead of waiting for garbage collection.
+     * After disposal, all methods except `dispose()` fail. Repeated disposal has no effect.
+     */
+    dispose(): void
+    /**
+     * Configures the handover detector for a sample rate and block size.
+     *
+     * This function must be called before processing any audio.
+     *
+     * If initialization fails, the detector is left uninitialized. A successful
+     * initialization must be completed before processing audio again.
+     *
+     * Successful reinitialization clears the audio buffers, model state, and published predictions.
+     * The configured detection threshold is retained.
+     *
+     * For the most frequent prediction updates, use `Model.getOptimalSampleRate()` and
+     * `Model.getOptimalBlockSize()`.
+     *
+     * @param sampleRate - Audio sample rate in Hz.
+     * @param blockSize - Number of mono samples per block.
+     * @param variableBlockSize - Allow blocks shorter than `blockSize`. Defaults to `false`.
+     *
+     * Warning: This method allocates memory and is not real-time safe.
+     */
+    initialize(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): void
+    /**
+     * Processes mono float32 audio without modifying it.
+     *
+     * The input is left unchanged, and the method returns `undefined`.
+     *
+     * Do not modify the input array from another thread until this call returns.
+     *
+     * Read the result through getContext().
+     *
+     * The block length must match `blockSize` from initialization, or if
+     * `variableBlockSize` was enabled, must be less than or equal to `blockSize`.
+     *
+     * @throws If the detector has not been initialized.
+     * @throws If the block size does not match the configuration.
+     * @throws If authorization or usage reporting fails, or the session was terminated.
+     * @throws If an internal SDK error occurred. This is a bug.
+     *   Consider reporting the error to the ai-coustics team.
+     */
+    process(audio: Float32Array): void
+    /** Returns a context for reading predictions and controlling the handover detector. */
+    getContext(): HandoverDetectorContext
+    /**
+     * Terminates the telemetry session associated with this handover detector.
+     *
+     * Once the request has been handled, the handover detector is no longer allowed to process audio.
+     *
+     * This method is meant to be used in lifecycle management events.
+     * A telemetry session is automatically stopped when a handover detector is destroyed.
+     *
+     * JavaScript's garbage collection may delay object deallocation. Use this method to
+     * terminate the session explicitly without waiting for deallocation.
+     *
+     * This method blocks until the telemetry session is terminated, unless another
+     * session is still alive. In that case, this method returns early and termination
+     * happens asynchronously. The wait depends on all active SDK telemetry sessions,
+     * including sessions belonging to other processor types.
+     *
+     * After termination, processing cannot be restarted. Create a new handover detector to process audio again.
+     *
+     * Warning: This method is not real-time safe. It may block until the session is terminated.
+     * Avoid calling it from audio threads.
+     */
+    terminateSession(): void
+  }
+  /**
+   * Control handle for a `HandoverDetector`.
+   *
+   * Create one with HandoverDetector.getContext().
+   *
+   * Contexts created by the same HandoverDetector reference the same detector. They can be used
+   * while audio is being processed. A context may outlive its detector,
+   * but no new predictions are produced after the detector is destroyed.
+   */
+  export class HandoverDetectorContext {
+    /**
+     * Reports and consumes any pending handover detection.
+     *
+     * Detections remain pending across processing calls until read or reset. Multiple
+     * detections before a read produce one `true` result. Reading atomically clears
+     * the pending detection, including for other contexts sharing this detector.
+     * The initial value is `false`. Resetting or reinitializing the detector clears detected events.
+     *
+     * If the backing detector stops being processed or is destroyed, the context stops
+     * receiving new predictions. Any pending detection remains available until read or reset.
+     *
+     * The prediction lags its input by getPredictionDelay() samples. The model's
+     * minimum detection duration adds a further wait before detection.
+     * A `true` result indicates at least one event occurred, without an event count or timestamp.
+     */
+    isHandoverDetected(): boolean
+    /**
+     * Returns the last completed model frame's raw handover probability.
+     *
+     * The prediction is initially 0.0. It is updated as audio is processed through
+     * HandoverDetector.process(). Resetting or reinitializing the detector clears the prediction.
+     * Calls completing no model frames leave it unchanged.
+     *
+     * In contrast to isHandoverDetected(), this value is the model's direct prediction,
+     * without thresholding or duration checks. It is not averaged or clamped.
+     * A low value can accompany a `true` detection result if a frame in this or an earlier
+     * processing call detected a handover.
+     *
+     * The prediction lags its input by getPredictionDelay() samples; the minimum
+     * detection duration does not affect the raw probability.
+     *
+     * If the backing detector stops being processed or is destroyed, the context stops
+     * receiving new predictions. Its last prediction remains available until reset.
+     */
+    getRawHandoverProbability(): number
+    /**
+     * Modifies a handover detector parameter.
+     *
+     * @param parameter - Parameter to modify
+     * @param value - New parameter value
+     * @throws If the parameter value is out of range.
+     */
+    setParameter(parameter: experimental.HandoverDetectorParameter, value: number): void
+    /** Retrieves the current value of a handover detector parameter. */
+    getParameter(parameter: experimental.HandoverDetectorParameter): number
+    /**
+     * Returns the handover prediction delay in samples for the current audio configuration.
+     *
+     * This value includes input reblocking, STFT, and model lookahead. The model's
+     * minimum detection duration additionally affects decision timing and is not
+     * included in this value. The detection result combines all events in a processing
+     * call and does not provide an exact event timestamp within the block.
+     *
+     * This delay is not applied to the audio: HandoverDetector.process() leaves
+     * its input buffer untouched.
+     *
+     * Delay behavior:
+     * - Before initialization: Returns the base processing delay using the model's
+     *   optimal block size at its native sample rate
+     * - After initialization: Returns the prediction delay at the initialized
+     *   sample rate, including input-buffering latency for the configured block size
+     *
+     * Important: After initialization, the delay value is expressed in samples at the sample rate
+     * configured during HandoverDetector.initialize(). To convert to time units:
+     * `delayMs = (delaySamples * 1000) / sampleRate`
+     *
+     * Note: Using a block size different from the optimal value returned by
+     * Model.getOptimalBlockSize(), or enabling variable block sizes, can add
+     * input-buffering latency before a new prediction is published. That latency is
+     * included in the reported delay.
+     *
+     * @returns The delay in samples.
+     */
+    getPredictionDelay(): number
+    /**
+     * Clears published predictions immediately and requests a stream, model, and
+     * detector reset before the next processing call.
+     *
+     * Reset does not wait for or cancel an in-flight processing call. That call may
+     * publish pre-reset predictions after reset returns. Ignore those predictions until
+     * a subsequent processing call has handled the reset and completed.
+     *
+     * For a clean stream boundary when interrupting or seeking, stop submitting audio,
+     * wait for in-flight processing to finish, reset, and then resume processing.
+     * The handover detector stays initialized and retains its configured settings.
+     */
+    reset(): void
+    /**
+     * Replaces the bearer token on a running handover detector.
+     *
+     * Use this when your license key is a JWT and needs to be refreshed
+     * before it expires. Calling this with a renewed token lets you stay authenticated
+     * without tearing down and recreating the handover detector: audio processing continues
+     * uninterrupted, the context handle stays valid, and the new token is used for all
+     * subsequent authentication against the ai-coustics backend.
+     *
+     * In-place updates are only supported when both the originally configured key and the
+     * new token are JWTs. Other license types cannot be swapped in this way.
+     *
+     * On any error the call is a no-op: the previously active token stays in use and
+     * the telemetry session is unaffected (no backoff, no interruption to processing).
+     *
+     * On success the swap is applied immediately and is **not** gated on backend
+     * acceptance. The token is validated locally for format only; if the backend later
+     * rejects it (e.g. expired or revoked), the SDK retries it under backoff rather than
+     * rolling back to the prior token, and audio processing is eventually disabled if no
+     * accepted token arrives in time. Supplying a known-good token via this call during
+     * that window recovers the session.
+     *
+     * Safe to call concurrently with HandoverDetector.process() on the originating handover detector.
+     *
+     * @param token - The new JWT to install.
+     * @throws If either the original or new token is not a JWT.
+     * @throws If the token could not be parsed, or contains null bytes.
+     *
+     * Warning: This method is not real-time safe. It locks a mutex and allocates memory.
+     * Avoid calling it from audio threads.
+     */
+    updateBearerToken(token: string): void
+  }
+  /** Where a `BatchEnhancer` runs its model. */
+  export const enum Backend {
+    /**
+     * On the CPU, single-threaded.
+     *
+     * Multiple batch enhancers can be created to batch process audio in
+     * different threads/cores, or to switch between different enhancement
+     * models at runtime.
+     */
+    Cpu = 0,
+    /**
+     * On an NVIDIA GPU.
+     *
+     * Requires CUDA 13.0 or newer (driver R580+).
+     *
+     * The enhancer uses the GPU device associated with CUDA ordinal 0. Device
+     * selection can be controlled by setting the `CUDA_VISIBLE_DEVICES` and
+     * `CUDA_DEVICE_ORDER` environment variables before the process is
+     * launched. Refer to the
+     * [CUDA documentation](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/environment-variables.html)
+     * for further details.
+     *
+     * cuBLAS and cuDNN are loaded when the enhancer is created. They must be on
+     * the dynamic loader's search path, for example through `LD_LIBRARY_PATH`.
+     */
+    Cuda = 1,
+  }
+  /** Configurable parameters for handover detection. */
+  export const enum HandoverDetectorParameter {
+    /**
+     * Probability threshold for handover detection.
+     *
+     * A frame qualifies when its probability is greater than or equal to this value.
+     * Consecutive qualifying frames must reach the model's fixed minimum detection
+     * duration. Further qualifying frames do not produce another detection until
+     * a frame no longer meets the threshold.
+     *
+     * Changes take effect on the next processing call without clearing the accumulated
+     * detection duration.
+     *
+     * Range: 0.0 to 1.0, inclusive. NaN and infinity are not accepted.
+     *
+     * Default: model-specific
+     */
+    Threshold = 0,
+  }
 }

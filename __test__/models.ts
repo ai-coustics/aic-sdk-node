@@ -24,7 +24,8 @@ export const TEST_MODELS = {
   enhancement: { id: 'quail-vf-2.3-s-16khz' },
   vad: { id: 'vad-ms-2.1-xxs-16khz' },
   analysis: { id: 'tyto-1.2-l-16khz' },
+  handover: { id: 'handover-1.0-s-16khz' },
 } satisfies Record<string, TestModel>
 
 /** The model file format version the built addon expects. */
-export const TEST_MODEL_VERSION = 8
+export const TEST_MODEL_VERSION = 9

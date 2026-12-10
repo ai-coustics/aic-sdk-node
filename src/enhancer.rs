@@ -12,7 +12,7 @@ use napi_derive::napi;
 
 /// Configurable speech enhancement parameters. Values can be changed during processing.
 #[napi]
-pub enum ProcessorParameter {
+pub enum EnhancerParameter {
   /// Bypasses enhancement while preserving the processing delay.
   ///
   /// This allows enhancement to be enabled or disabled without clicks or timing changes.
@@ -30,16 +30,16 @@ pub enum ProcessorParameter {
   EnhancementLevel = 1,
 }
 
-impl From<ProcessorParameter> for aic_sdk::ProcessorParameter {
-  fn from(parameter: ProcessorParameter) -> Self {
+impl From<EnhancerParameter> for aic_sdk::EnhancerParameter {
+  fn from(parameter: EnhancerParameter) -> Self {
     match parameter {
-      ProcessorParameter::Bypass => Self::Bypass,
-      ProcessorParameter::EnhancementLevel => Self::EnhancementLevel,
+      EnhancerParameter::Bypass => Self::Bypass,
+      EnhancerParameter::EnhancementLevel => Self::EnhancementLevel,
     }
   }
 }
 
-/// OpenTelemetry configuration for a processor or VAD instance.
+/// OpenTelemetry configuration for an enhancer or VAD instance.
 ///
 /// Overrides the SDK's environment-based telemetry settings, such as
 /// `AIC_SDK_OTEL_ENABLE`, for the instance receiving this configuration.
@@ -68,8 +68,8 @@ pub(crate) fn audio_config(
   sample_rate: u32,
   block_size: u32,
   variable_block_size: Option<bool>,
-) -> aic_sdk::ProcessorConfig {
-  aic_sdk::ProcessorConfig {
+) -> aic_sdk::AudioConfig {
+  aic_sdk::AudioConfig {
     sample_rate,
     block_size: block_size as usize,
     variable_block_size: variable_block_size.unwrap_or(false),
@@ -78,18 +78,18 @@ pub(crate) fn audio_config(
 
 /// Processes mono audio with an enhancement or bypass model.
 ///
-/// Call {@link Processor#initialize} before processing audio. Each processor maintains
-/// its own state; create one instance per audio stream. Multiple processors can share
+/// Call {@link Enhancer#initialize} before processing audio. Each enhancer maintains
+/// its own state; create one instance per audio stream. Multiple enhancers can share
 /// the same {@link Model}.
 ///
-/// Use {@link ProcessorAsync} to run processing on Node's libuv thread pool.
+/// Use {@link EnhancerAsync} to run processing on Node's libuv thread pool.
 #[napi(custom_finalize)]
-pub struct Processor {
+pub struct Enhancer {
   // Only the JavaScript thread accesses this slot. Async classes use a shared, locked slot.
-  slot: DisposableSlot<aic_sdk::Processor<'static>>,
+  slot: DisposableSlot<aic_sdk::Enhancer<'static>>,
 }
 
-impl ObjectFinalize for Processor {
+impl ObjectFinalize for Enhancer {
   fn finalize(mut self, env: Env) -> Result<()> {
     // A no-op if `dispose()` already ran.
     self.slot.release(env);
@@ -98,11 +98,11 @@ impl ObjectFinalize for Processor {
 }
 
 #[napi]
-impl Processor {
-  /// Creates a new speech enhancement processor.
+impl Enhancer {
+  /// Creates a new speech enhancer.
   ///
   /// Construction is synchronous and throws if creation fails. Call
-  /// {@link Processor#initialize} before processing audio.
+  /// {@link Enhancer#initialize} before processing audio.
   ///
   /// @param model - Enhancement or bypass model. Other model types are rejected.
   /// @param licenseKey - SDK license key from <https://developers.ai-coustics.com>.
@@ -119,18 +119,18 @@ impl Processor {
     claim_sdk_id();
     let inner = match otel_config {
       Some(config) => {
-        aic_sdk::Processor::with_otel_config(model_inner, &license_key, &config.into())
+        aic_sdk::Enhancer::with_otel_config(model_inner, &license_key, &config.into())
       }
-      None => aic_sdk::Processor::new(model_inner, &license_key),
+      None => aic_sdk::Enhancer::new(model_inner, &license_key),
     };
     let inner = map_err(inner)?;
 
     Ok(Self {
-      slot: DisposableSlot::new(env, inner, "Processor", mem::PROCESSOR_BYTES),
+      slot: DisposableSlot::new(env, inner, "Enhancer", mem::ENHANCER_BYTES),
     })
   }
 
-  /// Destroys the native processor and releases its telemetry session.
+  /// Destroys the native enhancer and releases its telemetry session.
   ///
   /// Use this for cleanup at a specific point instead of waiting for garbage collection.
   /// After disposal, all methods except `dispose()` fail. Repeated disposal has no effect.
@@ -139,11 +139,17 @@ impl Processor {
     self.slot.release(env);
   }
 
-  /// Configures the processor for the given audio format.
+  /// Configures the enhancer for the given audio format.
   ///
   /// Call this method before processing audio. Use {@link Model#getOptimalSampleRate} and
   /// {@link Model#getOptimalBlockSize} for the lowest delay.
   /// This method allocates memory; avoid calling it from audio processing callbacks.
+  ///
+  /// If initialization fails, the enhancer is left uninitialized. A successful
+  /// initialization must be completed before processing audio again.
+  ///
+  /// Successful reinitialization clears buffered audio and processing history,
+  /// including energy VAD predictions. The configured enhancement settings are retained.
   ///
   /// @param sampleRate - Audio sample rate in Hz.
   /// @param blockSize - Number of mono samples per block.
@@ -165,7 +171,7 @@ impl Processor {
 
   /// Enhances a mono audio block in place.
   ///
-  /// Call {@link Processor#initialize} first. The block must contain exactly `blockSize`
+  /// Call {@link Enhancer#initialize} first. The block must contain exactly `blockSize`
   /// samples, or at most `blockSize` if `variableBlockSize` is enabled.
   /// If the input uses a SharedArrayBuffer, prevent other workers from accessing it during
   /// this call.
@@ -181,39 +187,39 @@ impl Processor {
     map_err(self.slot.get_mut()?.process(samples))
   }
 
-  /// Creates a handle for reading and writing this processor's parameters and state.
+  /// Creates a handle for reading and writing this enhancer's parameters and state.
   ///
-  /// Each call returns an independent handle to the same processor.
+  /// Each call returns an independent handle to the same enhancer.
   #[napi]
-  pub fn get_context(&self) -> Result<ProcessorContext> {
-    Ok(ProcessorContext {
+  pub fn get_context(&self) -> Result<EnhancerContext> {
+    Ok(EnhancerContext {
       inner: self.slot.get()?.context(),
     })
   }
 
-  /// Creates a handle for energy-based speech detection on this processor.
+  /// Creates a handle for energy-based speech detection on this enhancer.
   ///
   /// The detector uses the enhanced signal before output mixing and updates as
-  /// {@link Processor#process} processes audio. It shares the processor's enhancement
-  /// model and does not run a separate VAD model. All handles created from this processor
+  /// {@link Enhancer#process} processes audio. It shares the enhancer's enhancement
+  /// model and does not run a separate VAD model. All handles created from this enhancer
   /// share the same detector.
   ///
-  /// Creating a handle keeps enhancement inference active even when the processor is
+  /// Creating a handle keeps enhancement inference active even when the enhancer is
   /// bypassed or the enhancement level is zero. Inference remains active for the
-  /// processor's lifetime, even after all energy VAD handles are released.
+  /// enhancer's lifetime, even after all energy VAD handles are released.
   ///
-  /// The handle stays valid after the processor is disposed, but its prediction no longer
+  /// The handle stays valid after the enhancer is disposed, but its prediction no longer
   /// updates. This method allocates memory; avoid calling it from audio processing callbacks.
   #[napi]
-  pub fn get_energy_vad_context(&mut self) -> Result<EnergyVadContext> {
+  pub fn get_energy_vad_context(&self) -> Result<EnergyVadContext> {
     Ok(EnergyVadContext {
-      inner: self.slot.get_mut()?.energy_vad_context(),
+      inner: self.slot.get()?.energy_vad_context(),
     })
   }
 
-  /// Terminates the telemetry session associated with this processor.
+  /// Terminates the telemetry session associated with this enhancer.
   ///
-  /// Once termination is handled, the processor can no longer process audio.
+  /// Once termination is handled, the enhancer can no longer process audio.
   /// The session also ends when the native object is destroyed. Use this method when
   /// termination must be requested at a specific lifecycle event.
   ///
@@ -226,28 +232,28 @@ impl Processor {
   }
 }
 
-/// Control handle for a {@link Processor}.
+/// Control handle for an {@link Enhancer}.
 ///
-/// Every method may be called while audio is being processed. Handle and processor have
-/// independent lifetimes: releasing the handle does not destroy the processor, and the
-/// handle stays valid after its processor is disposed or garbage-collected, though its
-/// calls then no longer reach a live processor.
+/// Every method may be called while audio is being processed. Handle and enhancer have
+/// independent lifetimes: releasing the handle does not destroy the enhancer, and the
+/// handle stays valid after its enhancer is disposed or garbage-collected, though its
+/// calls then no longer reach a live enhancer.
 #[napi]
-pub struct ProcessorContext {
-  pub(crate) inner: aic_sdk::ProcessorContext,
+pub struct EnhancerContext {
+  pub(crate) inner: aic_sdk::EnhancerContext,
 }
 
 #[napi]
-impl ProcessorContext {
+impl EnhancerContext {
   /// Sets an enhancement parameter. Throws if the value is out of range.
   #[napi]
-  pub fn set_parameter(&self, parameter: ProcessorParameter, value: f64) -> Result<()> {
+  pub fn set_parameter(&self, parameter: EnhancerParameter, value: f64) -> Result<()> {
     map_err(self.inner.set_parameter(parameter.into(), value as f32))
   }
 
   /// Returns the current value of an enhancement parameter.
   #[napi]
-  pub fn get_parameter(&self, parameter: ProcessorParameter) -> f64 {
+  pub fn get_parameter(&self, parameter: EnhancerParameter) -> f64 {
     self.inner.parameter(parameter.into()).into()
   }
 
@@ -260,17 +266,22 @@ impl ProcessorContext {
     self.inner.audio_delay() as u32
   }
 
-  /// Clears internal state and buffers while preserving the configured audio settings.
-  /// Any energy VAD of this processor is also reset.
+  /// Requests a reset of internal processing state and buffers before the next processing call.
+  /// Any associated energy VAD is also reset when the request is handled.
   ///
-  /// Call this when the stream is interrupted or when seeking to prevent previous audio
-  /// from affecting the output.
+  /// Reset does not wait for or cancel an in-flight processing call. That call may still
+  /// produce audio and predictions from before the reset. Discard its results when
+  /// interrupting or seeking the stream.
+  ///
+  /// For a clean stream boundary, stop submitting audio, wait for in-flight processing
+  /// to finish, reset, discard any queued output, and then resume processing.
+  /// The enhancer stays initialized and retains its configured settings.
   #[napi]
   pub fn reset(&self) {
     self.inner.reset()
   }
 
-  /// Replaces the bearer token on the running processor.
+  /// Replaces the bearer token on the running enhancer.
   ///
   /// Use this to refresh a JWT without recreating the instance. Both the original license
   /// key and the new token must be JWTs. If this call fails, the previous token remains active.
