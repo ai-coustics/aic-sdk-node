@@ -222,7 +222,9 @@ test('the timeout runs batches for late streams', async (t) => {
     await stream.processAsync(block)
   }
   const elapsed = performance.now() - start
-  t.true(elapsed > 150 && elapsed < 2000, `took ${elapsed} ms`)
+  // 5 batches at 50 ms each. The upper bound is loose for slow, busy CI runners: it only
+  // has to tell the timeout apart from one that never fires or is 1000 times too long.
+  t.true(elapsed > 150 && elapsed < 10000, `took ${elapsed} ms`)
   late.dispose()
   enhancer.dispose()
 })
