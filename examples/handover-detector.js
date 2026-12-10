@@ -75,7 +75,6 @@ function main() {
     }
   }
 
-  context.reset() // Start a new independent stream without carrying over state.
   detector.terminateSession()
 }
 
