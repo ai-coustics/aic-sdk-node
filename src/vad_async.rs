@@ -103,8 +103,17 @@ impl VadAsync {
   /// Uses the same configuration as {@link VadAsync#initialize}. The returned handle and
   /// this object share the same native instance; disposing either invalidates both.
   ///
+  /// If the promise rejects, the native instance stays alive until garbage collection. Call
+  /// {@link VadAsync#dispose} to release it immediately.
+  ///
   /// ```javascript
-  /// const vad = await new VadAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+  /// const vad = new VadAsync(model, licenseKey)
+  /// try {
+  ///   await vad.withConfig(sampleRate, blockSize)
+  /// } catch (error) {
+  ///   vad.dispose()
+  ///   throw error
+  /// }
   /// ```
   #[napi(ts_return_type = "Promise<VadAsync>")]
   pub fn with_config(

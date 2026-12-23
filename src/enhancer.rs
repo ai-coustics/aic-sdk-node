@@ -15,10 +15,16 @@ use napi_derive::napi;
 pub enum EnhancerParameter {
   /// Bypasses enhancement while preserving the processing delay.
   ///
-  /// This allows enhancement to be enabled or disabled without clicks or timing changes.
+  /// The output stays aligned in time when you toggle bypass.
   ///
-  /// Range: 0.0 to 1.0. At 0.0 enhancement is active; at 1.0 audio passes through with
-  /// latency compensation. Default: 0.0.
+  /// Bypass does not crossfade, so you may hear the change. When you turn bypass off, the
+  /// output can be silent or quieter for a short time while enhancement restarts. The time
+  /// depends on the model. An energy VAD context keeps the model running during bypass, which
+  /// reduces this effect.
+  ///
+  /// Range: 0.0 to 1.0. At 0.0 enhancement is active; at any value greater than 0.0 up to 1.0
+  /// audio passes through with latency compensation. `getParameter` then returns 1.0.
+  /// Default: 0.0.
   Bypass = 0,
   /// Controls enhancement strength.
   ///

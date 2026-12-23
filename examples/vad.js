@@ -38,8 +38,8 @@ async function main() {
   context.setParameter(VadParameter.MinimumSpeechDuration, 0.1)
   context.setParameter(VadParameter.SpeechHoldDuration, 0.2)
 
-  // The hold and minimum durations are rounded to the model's window length, so reads can
-  // differ from writes.
+  // The hold and minimum durations are rounded to the model's window length. `getParameter`
+  // returns the value that you set, not the rounded duration.
   console.log('Sensitivity:', context.getParameter(VadParameter.Sensitivity))
   console.log('Minimum speech duration:', context.getParameter(VadParameter.MinimumSpeechDuration), 's')
   console.log('Speech hold duration:', context.getParameter(VadParameter.SpeechHoldDuration), 's')

@@ -103,8 +103,17 @@ impl EnhancerAsync {
   /// Uses the same configuration as {@link EnhancerAsync#initialize}. The returned handle and
   /// this object share the same native instance; disposing either invalidates both.
   ///
+  /// If the promise rejects, the native instance stays alive until garbage collection. Call
+  /// {@link EnhancerAsync#dispose} to release it immediately.
+  ///
   /// ```javascript
-  /// const enhancer = await new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+  /// const enhancer = new EnhancerAsync(model, licenseKey)
+  /// try {
+  ///   await enhancer.withConfig(sampleRate, blockSize)
+  /// } catch (error) {
+  ///   enhancer.dispose()
+  ///   throw error
+  /// }
   /// ```
   #[napi(ts_return_type = "Promise<EnhancerAsync>")]
   pub fn with_config(

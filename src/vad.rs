@@ -15,12 +15,20 @@ use napi_derive::napi;
 pub enum VadParameter {
   /// Controls how long the VAD continues reporting speech after speech stops.
   ///
-  /// Speech is reported if at least half the blocks processed in the last
-  /// `speechHoldDuration * 2` seconds contained speech. Additional speech during this
-  /// period extends the detection period.
+  /// When the current block is above the threshold, `MinimumSpeechDuration` decides if the
+  /// VAD reports speech. When it is not above the threshold, the VAD looks at the blocks
+  /// processed in the last `speechHoldDuration * 2` seconds. It reports speech if at least
+  /// 50% of them were above the threshold. This rule does not use the previous decision. If
+  /// speech was shorter than the minimum speech duration, the VAD can therefore start to
+  /// report speech after the speech ends.
   ///
-  /// The duration is rounded to the nearest model window length, so the value read back
-  /// may differ from the value set.
+  /// For example, if `speechHoldDuration` is 0.5 seconds, the VAD reports speech
+  /// for 0.5 seconds after speech that lasted at least 0.5 seconds. After shorter speech, it
+  /// reports speech for less time or not at all. Speech during this period counts in the 50%
+  /// calculation and can extend the period.
+  ///
+  /// The effective duration is rounded to the nearest model window length. `getParameter`
+  /// returns the value that you set, not the rounded duration.
   ///
   /// Range: 0.0 to 300 times the model window length, in seconds. Default: model-specific.
   SpeechHoldDuration = 0,
@@ -36,10 +44,12 @@ pub enum VadParameter {
   /// Range: 0.0 to 1.0 for dedicated VAD models; 1.0 to 15.0 for the energy VAD.
   /// Default: model-specific.
   Sensitivity = 1,
-  /// Controls how long speech must be present before the VAD reports speech.
+  /// Controls how long speech must be present before the VAD reports speech. Only consecutive
+  /// blocks above the threshold count. The VAD can still report shorter speech after it ends,
+  /// see `SpeechHoldDuration`.
   ///
-  /// The duration is rounded to the nearest model window length, so the value read back
-  /// may differ from the value set.
+  /// The effective duration is rounded to the nearest model window length. `getParameter`
+  /// returns the value that you set, not the rounded duration.
   ///
   /// Range: 0.0 to 1.0 seconds. Default: model-specific.
   MinimumSpeechDuration = 2,

@@ -320,8 +320,17 @@ export declare class EnhancerAsync {
    * Uses the same configuration as {@link EnhancerAsync#initialize}. The returned handle and
    * this object share the same native instance; disposing either invalidates both.
    *
+   * If the promise rejects, the native instance stays alive until garbage collection. Call
+   * {@link EnhancerAsync#dispose} to release it immediately.
+   *
    * ```javascript
-   * const enhancer = await new EnhancerAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+   * const enhancer = new EnhancerAsync(model, licenseKey)
+   * try {
+   *   await enhancer.withConfig(sampleRate, blockSize)
+   * } catch (error) {
+   *   enhancer.dispose()
+   *   throw error
+   * }
    * ```
    */
   withConfig(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): Promise<EnhancerAsync>
@@ -625,8 +634,17 @@ export declare class VadAsync {
    * Uses the same configuration as {@link VadAsync#initialize}. The returned handle and
    * this object share the same native instance; disposing either invalidates both.
    *
+   * If the promise rejects, the native instance stays alive until garbage collection. Call
+   * {@link VadAsync#dispose} to release it immediately.
+   *
    * ```javascript
-   * const vad = await new VadAsync(model, licenseKey).withConfig(sampleRate, blockSize)
+   * const vad = new VadAsync(model, licenseKey)
+   * try {
+   *   await vad.withConfig(sampleRate, blockSize)
+   * } catch (error) {
+   *   vad.dispose()
+   *   throw error
+   * }
    * ```
    */
   withConfig(sampleRate: number, blockSize: number, variableBlockSize?: boolean | undefined | null): Promise<VadAsync>
@@ -788,10 +806,16 @@ export declare const enum EnhancerParameter {
   /**
    * Bypasses enhancement while preserving the processing delay.
    *
-   * This allows enhancement to be enabled or disabled without clicks or timing changes.
+   * The output stays aligned in time when you toggle bypass.
    *
-   * Range: 0.0 to 1.0. At 0.0 enhancement is active; at 1.0 audio passes through with
-   * latency compensation. Default: 0.0.
+   * Bypass does not crossfade, so you may hear the change. When you turn bypass off, the
+   * output can be silent or quieter for a short time while enhancement restarts. The time
+   * depends on the model. An energy VAD context keeps the model running during bypass, which
+   * reduces this effect.
+   *
+   * Range: 0.0 to 1.0. At 0.0 enhancement is active; at any value greater than 0.0 up to 1.0
+   * audio passes through with latency compensation. `getParameter` then returns 1.0.
+   * Default: 0.0.
    */
   Bypass = 0,
   /**
@@ -836,12 +860,20 @@ export declare const enum VadParameter {
   /**
    * Controls how long the VAD continues reporting speech after speech stops.
    *
-   * Speech is reported if at least half the blocks processed in the last
-   * `speechHoldDuration * 2` seconds contained speech. Additional speech during this
-   * period extends the detection period.
+   * When the current block is above the threshold, `MinimumSpeechDuration` decides if the
+   * VAD reports speech. When it is not above the threshold, the VAD looks at the blocks
+   * processed in the last `speechHoldDuration * 2` seconds. It reports speech if at least
+   * 50% of them were above the threshold. This rule does not use the previous decision. If
+   * speech was shorter than the minimum speech duration, the VAD can therefore start to
+   * report speech after the speech ends.
    *
-   * The duration is rounded to the nearest model window length, so the value read back
-   * may differ from the value set.
+   * For example, if `speechHoldDuration` is 0.5 seconds, the VAD reports speech
+   * for 0.5 seconds after speech that lasted at least 0.5 seconds. After shorter speech, it
+   * reports speech for less time or not at all. Speech during this period counts in the 50%
+   * calculation and can extend the period.
+   *
+   * The effective duration is rounded to the nearest model window length. `getParameter`
+   * returns the value that you set, not the rounded duration.
    *
    * Range: 0.0 to 300 times the model window length, in seconds. Default: model-specific.
    */
@@ -861,10 +893,12 @@ export declare const enum VadParameter {
    */
   Sensitivity = 1,
   /**
-   * Controls how long speech must be present before the VAD reports speech.
+   * Controls how long speech must be present before the VAD reports speech. Only consecutive
+   * blocks above the threshold count. The VAD can still report shorter speech after it ends,
+   * see `SpeechHoldDuration`.
    *
-   * The duration is rounded to the nearest model window length, so the value read back
-   * may differ from the value set.
+   * The effective duration is rounded to the nearest model window length. `getParameter`
+   * returns the value that you set, not the rounded duration.
    *
    * Range: 0.0 to 1.0 seconds. Default: model-specific.
    */
